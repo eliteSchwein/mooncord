@@ -23,4 +23,27 @@ Mooncord is a Discord Bot for [Moonraker](https://github.com/Arksine/moonraker).
 It has basic Controls, example Start/Pause/Stop a Print, but also has a [Timelapse](https://github.com/mainsail-crew/moonraker-timelapse) integration.
 It will also send you via DM or/and in a Guide Text Channel automatically Status Messages.
 
+## Python rewrite on `2.x`
+
+The Python entry point requires Python 3.10 or newer. From the repository root,
+install it in a virtual environment and pass the directory containing your
+existing `mooncord.cfg`:
+
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+python3 -m pip install -e .
+./launch-dev /path/to/config
+./launch-dev /path/to/config printer-info
+```
+
+`launch-dev` defaults to `watch-status`, which prints the initial printer status
+and each subsequent update as one JSON object per line. Press Ctrl+C to stop.
+`printer-info` prints Klipper's state, version, and other printer details. Both
+commands read `moonraker_url` and the optional `moonraker_token` from `[connection]`.
+`watch-status` also honors `moonraker_socket_url` when set. You can also run
+`npm run launch-dev -- /path/to/config` from the same environment.
+
+Discord integration and print controls still run through the TypeScript bot.
+
 ## Please go into the Wiki Tab for the Guides

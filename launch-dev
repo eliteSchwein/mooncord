@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+
+repo_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+if [ "$#" -eq 1 ] && [ "${1#-}" = "$1" ]; then
+    set -- "$1" watch-status
+fi
+
+export PYTHONPATH="$repo_dir${PYTHONPATH:+:$PYTHONPATH}"
+exec python3 -m mooncord "$@"

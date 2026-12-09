@@ -6,6 +6,7 @@
   "scripts": {
     "migrateJson": "node src/migration/ConfigMigration.js",
     "start": "node --max-old-space-size=92 --expose-gc --gc-global dist/index.js",
+    "launch-dev": "./launch-dev",
     "debugstart": "node --inspect=0.0.0.0:3000 --max-old-space-size=92 --trace_gc --expose-gc --trace-deprecation --trace-warnings --trace-uncaught --track-heap-objects --gc-global dist/index.js",
     "checkcodestyle": "npx eslint ./**",
     "autofixcodestyle": "npx eslint ./** --fix",

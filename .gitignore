@@ -13,3 +13,7 @@ dist/mooncord.log
 temp/
 
 docs/content/site
+__pycache__/
+.venv/
+*.egg-info/
+build/
