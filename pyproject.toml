@@ -7,7 +7,7 @@ name = "mooncord"
 version = "2.0.0.dev0"
 description = "Mooncord integration for Moonraker and Discord"
 requires-python = ">=3.10"
-dependencies = ["aiohttp>=3.10,<4"]
+dependencies = ["aiohttp>=3.10,<4", "discord.py>=2.4,<3"]
 
 [project.scripts]
 mooncord = "mooncord.__main__:main"

@@ -20,13 +20,24 @@ class MoonrakerConfig:
 
     @classmethod
     def load(cls, config_dir: Path) -> "MoonrakerConfig":
+        return MooncordConfig.load(config_dir).moonraker
+
+
+@dataclass(frozen=True)
+class MooncordConfig:
+    moonraker: MoonrakerConfig
+    bot_token: str = field(repr=False)
+
+    @classmethod
+    def load(cls, config_dir: Path) -> "MooncordConfig":
         settings = _read_connection(config_dir, config_dir / "mooncord.cfg")
         url = _connection_url("moonraker_url", settings.get("moonraker_url", "http://127.0.0.1"))
-        return cls(
+        moonraker = MoonrakerConfig(
             url.rstrip("/"),
             settings.get("moonraker_token", ""),
             settings.get("moonraker_socket_url", ""),
         )
+        return cls(moonraker, settings.get("bot_token", ""))
 
 
 def _connection_url(key: str, url: str) -> str:
@@ -73,6 +84,6 @@ def _read_connection(config_dir: Path, path: Path, parents: tuple[Path, ...] = (
         elif in_connection:
             key, separator, value = line.partition(":")
             key = key.strip()
-            if separator and key in {"moonraker_url", "moonraker_token", "moonraker_socket_url"}:
+            if separator and key in {"moonraker_url", "moonraker_token", "moonraker_socket_url", "bot_token"}:
                 settings[key] = value.strip().strip("'")
     return settings

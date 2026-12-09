@@ -8,6 +8,8 @@ from aiohttp import ClientError, ClientSession, ClientTimeout, ClientWebSocketRe
 
 from .config import MoonrakerConfig
 
+STATUS_OBJECTS = ("print_stats", "display_status", "webhooks")
+
 
 class MoonrakerError(Exception):
     """A Moonraker request failed or returned an invalid response."""
@@ -23,6 +25,12 @@ class MoonrakerClient:
         if not isinstance(result, dict):
             raise MoonrakerError("Moonraker returned an invalid /printer/info result")
         return result
+
+    def printer_status(self) -> dict:
+        result = self._get_result(f"/printer/objects/query?{'&'.join(STATUS_OBJECTS)}")
+        if not isinstance(result, dict) or not _is_status(result.get("status")):
+            raise MoonrakerError("Moonraker returned an invalid printer status")
+        return result["status"]
 
     async def watch_status(self) -> AsyncIterator[dict]:
         url = self.config.websocket_url
@@ -40,7 +48,7 @@ class MoonrakerClient:
                         "jsonrpc": "2.0",
                         "method": "printer.objects.subscribe",
                         "params": {
-                            "objects": {"print_stats": None, "display_status": None, "webhooks": None},
+                            "objects": dict.fromkeys(STATUS_OBJECTS),
                         },
                         "id": 1,
                     })

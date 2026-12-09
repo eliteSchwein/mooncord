@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import sys
 
-from .config import MoonrakerConfig
+from .config import MooncordConfig
 from .moonraker import MoonrakerClient, MoonrakerError
 
 
@@ -15,12 +15,20 @@ def main(argv: list[str] | None = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("printer-info", help="fetch printer information from Moonraker")
     commands.add_parser("watch-status", help="stream live printer status from Moonraker")
+    bot = commands.add_parser("bot", help="run the Discord bot with a guild-scoped /status command")
+    bot.add_argument("--guild-id", type=_discord_guild_id, required=True, help="Discord server ID")
     args = parser.parse_args(argv)
 
     try:
-        config = MoonrakerConfig.load(args.config_dir)
-        client = MoonrakerClient(config)
-        if args.command == "watch-status":
+        config = MooncordConfig.load(args.config_dir)
+        client = MoonrakerClient(config.moonraker)
+        if args.command == "bot":
+            if not config.bot_token:
+                raise ValueError("[connection] bot_token is required to run the Discord bot")
+            from .discord_bot import run_bot
+
+            asyncio.run(run_bot(config.bot_token, args.guild_id, client))
+        elif args.command == "watch-status":
             asyncio.run(_print_status(client))
         else:
             print(json.dumps(client.printer_info(), indent=2))
@@ -37,6 +45,12 @@ async def _print_status(client: MoonrakerClient) -> None:
     async with aclosing(client.watch_status()) as statuses:
         async for status in statuses:
             print(json.dumps(status), flush=True)
+
+
+def _discord_guild_id(value: str) -> int:
+    if not value.isascii() or not value.isdecimal() or len(value) > 20 or not 0 < int(value) < 2**64:
+        raise argparse.ArgumentTypeError("expected a Discord server ID")
+    return int(value)
 
 
 if __name__ == "__main__":

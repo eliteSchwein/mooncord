@@ -44,6 +44,18 @@ commands read `moonraker_url` and the optional `moonraker_token` from `[connecti
 `watch-status` also honors `moonraker_socket_url` when set. You can also run
 `npm run launch-dev -- /path/to/config` from the same environment.
 
-Discord integration and print controls still run through the TypeScript bot.
+To try the Python Discord bot, invite a development bot to your server with the
+`bot` and `applications.commands` scopes and put its token in `[connection]` as
+`bot_token`. Launch it with the server ID:
+
+```sh
+./launch-dev /path/to/config bot --guild-id 123456789012345678
+```
+
+The bot registers `/status` in that server and replies privately with the printer
+state, current file, and progress when available. Use a separate Discord bot token
+if the TypeScript bot is running. The Python command is available to members who
+can run it in Discord and does not read Mooncord's legacy role and user overrides.
+Notifications and print controls still run through the TypeScript bot.
 
 ## Please go into the Wiki Tab for the Guides
