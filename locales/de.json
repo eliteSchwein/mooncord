@@ -401,6 +401,8 @@
             "no_permission": "Du hast nicht die Rechte dazu,`${username}`",
             "not_ready": "Der Befehl ist noch nicht bereit, `${username}`!",
             "input_not_a_number": "Das Eingabefeld `${input}` darf nur Nummern beinhalten, `${username}`!",
+            "preheat_over_max": "Die Temperatur `${temp}` liegt über dem Maximum von `${max_temp}`, `${username}`!",
+            "preheat_below_min": "Die Temperatur `${temp}` liegt unter dem Minimum von `${min_temp}`, `${username}`!",
             "not_textchannel": "`${channel}` ist kein Text Kanal, `${username}`!",
             "execute_error": "Fehler: `${gcode_feedback}`",
             "execute_unknown": "Unbekannter GCode Befehl: `${gcode_feedback}`",
@@ -555,6 +557,7 @@
     },
     "selections": {
         "show_temp": {
+            "button": "Ansehen",
             "label": "Wähle ein Heizelement",
             "option_label": "${data.name}",
             "option_description": "Klicke für mehr Details",
@@ -578,6 +581,7 @@
             "option_description": "Klicken zum Downloaden"
         },
         "printlist_view_printjob": {
+            "button": "Ansehen",
             "label": "Wähle eine Datei...",
             "option_label": "${data.path}",
             "option_description": "Klicken für mehr Details"
@@ -593,6 +597,7 @@
             "option_description": "Klicken zum Downloaden"
         },
         "timelapse_download": {
+            "button": "Herunterladen",
             "label": "Wähle eine Datei...",
             "option_label": "${data.path}",
             "option_description": "Klicken zum Downloaden"

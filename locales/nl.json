@@ -406,6 +406,8 @@
             "no_permission": "Je hebt niet de juiste rechten, `${username}`",
             "not_ready": "Deze opdracht is niet gereed, `${username}`!",
             "input_not_a_number": "Het invoerveld voor `${input}` mag alleen cijfers bevatten, `${username}`!",
+            "preheat_over_max": "De temperatuur `${temp}` ligt boven het maximum van `${max_temp}`, `${username}`!",
+            "preheat_below_min": "De temperatuur `${temp}` ligt onder het minimum van `${min_temp}`, `${username}`!",
             "not_textchannel": "`${channel}` is geen tekstkanaal, `${username}`!",
             "execute_error": "Fout: `${gcode_feedback}`",
             "execute_unknown": "Onbekend Gcode-commando: `${gcode_feedback}`",
@@ -560,6 +562,7 @@
     },
     "selections": {
         "show_temp": {
+            "button": "Bekijken",
             "label": "Selecteer een verwarmingselement",
             "option_label": "${data.name}",
             "option_description": "Klik hier voor meer details",
@@ -583,6 +586,7 @@
             "option_description": "Klik om te downloaden"
         },
         "printlist_view_printjob": {
+            "button": "Bekijken",
             "label": "Selecteer een bestand...",
             "option_label": "${data.path}",
             "option_description": "Klik voor meer details"
@@ -598,6 +602,7 @@
             "option_description": "Click for Download"
         },
         "timelapse_download": {
+            "button": "Downloaden",
             "label": "Selecteer een bestand...",
             "option_label": "${data.path}",
             "option_description": "Klik om te downloaden"

@@ -117,49 +117,28 @@ install_packages()
     sudo apt update
 
     status_msg "Install needed packages"
-    sudo apt-get -y install --no-install-recommends git curl
+    sudo apt-get -y install --no-install-recommends git curl ffmpeg python3 python3-venv python3-pip
 
-    if ! command -v node -v >/dev/null 2>&1
+    status_msg "Install Dependencies, this will take some time please wait....."
+    if [ ! -x "$MCPATH/.venv/bin/python" ];
     then
-        status_msg "Add NodeJS 22.x Repo"
-        sudo mkdir -p /etc/apt/keyrings
-        curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key | sudo gpg --dearmor -o /etc/apt/keyrings/nodesource.gpg
-        echo "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_22.x nodistro main" | sudo tee /etc/apt/sources.list.d/nodesource.list
-        sudo apt-get update
-
-        status_msg "Install NodeJS 22.X or higher"
-        sudo apt-get install -y nodejs
-
-        status_msg "Install Dependencies, this will take some time please wait....."
-        sudo npm i -g npm@latest
-        npm ci --omit=dev
-    else
-        status_msg "NodeJS found, do you want to update it?"
-        while true; do
-            read -p "$cyan[Y/N]: $default" yn
-            case $yn in
-                [Yy]* ) bash scripts/migrateNode.sh; break;;
-                [Nn]* ) status_msg "Install Dependencies, this will take some time please wait.....";npm ci --omit=dev;break;;
-                * ) warn_msg "Please answer [Y/y] for yes and [N/n] for no.";;
-            esac
-        done
+        python3 -m venv "$MCPATH/.venv"
     fi
+    "$MCPATH/.venv/bin/python" -m pip install --upgrade pip
+    "$MCPATH/.venv/bin/python" -m pip install -e "$MCPATH"
 }
 
 install_systemd_service()
 {
     status_msg "Installing MoonCord unit file"
-    MCNPM="$( command -v npm -v )"
 
     SERVICE=$(<$SCRIPTPATH/MoonCord.service)
     MCPATH_ESC=$(sed "s/\//\\\\\//g" <<< $MCPATH)
-    MCNPM_ESC=$(sed "s/\//\\\\\//g" <<< $MCNPM)
     MCMOONRAKERSERVICE_ESC=$(sed "s/\//\\\\\//g" <<< $MCMOONRAKERSERVICE)
     MCCONFIGPATH_ESC=$(sed "s/\//\\\\\//g" <<< "$MCCONFIGPATH/")
 
     SERVICE=$(sed "s/MC_USER/$USER/g" <<< $SERVICE)
     SERVICE=$(sed "s/MC_DIR/$MCPATH_ESC/g" <<< $SERVICE)
-    SERVICE=$(sed "s/MC_NPM/$MCNPM_ESC/g" <<< $SERVICE)
     SERVICE=$(sed "s/MC_MOONRAKER_SERVICE/$MCMOONRAKERSERVICE_ESC/g" <<< $SERVICE)
     SERVICE=$(sed "s/MC_CONFIG_PATH/$MCCONFIGPATH_ESC/g" <<< $SERVICE)
 
@@ -231,7 +210,7 @@ generate_config() {
 
 verify_Controller() {
     ok_msg "Temporary Start MoonCord for the Controller verification"
-    npm start $MCCONFIGPATH setup $MCCONTROLLER
+    "$MCPATH/.venv/bin/mooncord" "$MCCONFIGPATH" setup "$MCCONTROLLER"
 }
 
 start_MoonCord() {

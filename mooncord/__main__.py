@@ -10,14 +10,23 @@ from .moonraker import MoonrakerClient, MoonrakerError
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="mooncord")
+    parser = argparse.ArgumentParser(
+        prog="mooncord",
+        description="Start the bot with `mooncord CONFIG_DIR`, or run the setup with `mooncord CONFIG_DIR setup USERNAME`.",
+    )
     parser.add_argument("config_dir", type=Path, help="directory containing mooncord.cfg")
-    commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("printer-info", help="fetch printer information from Moonraker")
-    commands.add_parser("watch-status", help="stream live printer status from Moonraker")
-    bot = commands.add_parser("bot", help="run the Mooncord Discord bot")
-    bot.add_argument("--guild-id", type=_discord_guild_id, help="Discord server ID")
+    parser.add_argument(
+        "command", nargs="?", default="bot", choices=("bot", "setup", "printer-info", "watch-status"),
+        help="what to run (default: bot)",
+    )
+    parser.add_argument("username", nargs="?", help="the Discord user who runs the setup (with `setup`)")
+    parser.add_argument("--setup", metavar="USERNAME", help="same as `setup USERNAME`")
     args = parser.parse_args(argv)
+    setup_user = args.username if args.command == "setup" else args.setup
+    if args.command == "setup":
+        if not setup_user:
+            parser.error("the setup needs your Discord username, for example: mooncord CONFIG_DIR setup USERNAME")
+        args.command = "bot"
 
     try:
         config = MooncordConfig.load(args.config_dir)
@@ -27,13 +36,7 @@ def main(argv: list[str] | None = None) -> int:
                 raise ValueError("[connection] bot_token is required to run the Discord bot")
             from .discord_bot import run_bot
 
-            guild_id = args.guild_id
-            if guild_id is None:
-                try:
-                    guild_id = _discord_guild_id(config.sections.get("connection", {}).get("discord_guild_id", ""))
-                except (argparse.ArgumentTypeError, AttributeError):
-                    raise ValueError("Set discord_guild_id in [connection] or pass --guild-id.") from None
-            asyncio.run(run_bot(config.bot_token, guild_id, client, config.sections))
+            asyncio.run(run_bot(config.bot_token, client, config.sections, setup_user))
         elif args.command == "watch-status":
             asyncio.run(_print_status(client))
         else:
@@ -51,12 +54,6 @@ async def _print_status(client: MoonrakerClient) -> None:
     async with aclosing(client.watch_status()) as statuses:
         async for status in statuses:
             print(json.dumps(status), flush=True)
-
-
-def _discord_guild_id(value: str) -> int:
-    if not value.isascii() or not value.isdecimal() or len(value) > 20 or not 0 < int(value) < 2**64:
-        raise argparse.ArgumentTypeError("expected a Discord server ID")
-    return int(value)
 
 
 if __name__ == "__main__":

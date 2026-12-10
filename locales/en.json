@@ -396,6 +396,8 @@
             "no_permission": "You dont have the Permission for this Action, `${username}`",
             "not_ready": "This Command is not ready, `${username}`!",
             "input_not_a_number": "The Input field `${input}` may only contain a number, `${username}`!",
+            "preheat_over_max": "The Temperature `${temp}` is above the maximum of `${max_temp}`, `${username}`!",
+            "preheat_below_min": "The Temperature `${temp}` is below the minimum of `${min_temp}`, `${username}`!",
             "not_textchannel": "`${channel}` is not a Text Channel, `${username}`!",
             "execute_error": "Error: `${gcode_feedback}`",
             "execute_unknown": "Unknown GCode Command: `${gcode_feedback}`",
@@ -547,6 +549,7 @@
     },
     "selections": {
         "show_temp": {
+            "button": "View",
             "label": "Select a Heater",
             "option_label": "${data.name}",
             "option_description": "Click for more Details",
@@ -570,6 +573,7 @@
             "option_description": "Click for Download"
         },
         "printlist_view_printjob": {
+            "button": "View",
             "label": "Select a File",
             "option_label": "${data.path}",
             "option_description": "Click for more Details"
@@ -585,6 +589,7 @@
             "option_description": "Click for Download"
         },
         "timelapse_download": {
+            "button": "Download",
             "label": "Select a File",
             "option_label": "${data.path}",
             "option_description": "Click for Download"

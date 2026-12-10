@@ -1,0 +1,324 @@
+import asyncio
+from types import SimpleNamespace
+
+import discord
+from discord.components import _component_factory
+
+from mooncord.components import ComponentRouter, card_author, selected_option
+from mooncord.console import Console
+from mooncord.moonraker import MoonrakerError
+from mooncord.pages import Pages
+from test_status import FakeConnection, make_service, texts
+
+GCODES = [{"path": f"part{index:02}.gcode", "modified": 100 - index} for index in range(12)]
+JOBS = [
+    {"job_id": "000003", "filename": "part00.gcode", "status": "completed", "start_time": 3, "print_duration": 60},
+    {"job_id": "000002", "filename": "part00.gcode", "status": "completed", "start_time": 2, "print_duration": 60},
+    {"job_id": "000001", "filename": "part01.gcode", "status": "cancelled", "start_time": 1, "print_duration": 5},
+]
+
+
+class Client:
+    def download(self, path, limit):
+        if path.startswith("/server/files/config/"):
+            return b"[printer]"
+        raise MoonrakerError("not found")
+
+
+class Connection(FakeConnection):
+    def __init__(self):
+        super().__init__()
+        self.client = Client()
+        self.calls = []
+        self.server_info = {"klippy_state": "ready", "components": ["history"]}
+        self.state.update({
+            "heaters": {"available_heaters": ["extruder", "heater_bed"], "available_sensors": ["extruder", "heater_bed"]},
+            "extruder": {"temperature": 25.0, "target": 0}, "heater_bed": {"temperature": 22.0, "target": 0},
+            "configfile": {"settings": {"extruder": {"min_temp": 0, "max_temp": 280}}},
+            "exclude_object": {"objects": [{"name": "A", "polygon": [[0, 0], [10, 0], [10, 10]]},
+                                           {"name": "B", "polygon": [[20, 20], [30, 20], [30, 30]]}],
+                               "excluded_objects": [], "current_object": "A"},
+            "toolhead": {"axis_minimum": [0, 0, 0], "axis_maximum": [100, 100, 100]},
+        })
+
+    async def call(self, method, params=None, timeout=10):
+        self.calls.append((method, params))
+        if method == "server.files.list":
+            return {"gcodes": GCODES, "config": [{"path": "printer.cfg", "modified": 1}]}.get(params["root"], [])
+        if method == "server.files.metadata":
+            return {"estimated_time": 3725, "slicer": "PrusaSlicer", "filename": params["filename"]}
+        if method == "server.history.totals":
+            return {"job_totals": {"total_jobs": len(JOBS), "total_time": 125, "total_print_time": 125,
+                                   "total_filament_used": 1500, "longest_job": 60, "longest_print": 60}}
+        if method == "server.history.list":
+            return {"jobs": [dict(job) for job in JOBS[params["start"]:params["start"] + params["limit"]]]}
+        return await super().call(method, params, timeout)
+
+
+class Response:
+    def __init__(self):
+        self.done, self.calls = False, []
+
+    def is_done(self):
+        return self.done
+
+    async def defer(self, **kwargs):
+        self.done = True
+        self.calls.append(("defer", kwargs))
+
+    async def send_message(self, *args, **kwargs):
+        self.done = True
+        self.calls.append(("send", args, kwargs))
+
+    async def send_modal(self, modal):
+        self.done = True
+        self.calls.append(("modal", modal))
+
+
+class Followup:
+    def __init__(self):
+        self.sent = []
+
+    async def send(self, *args, **kwargs):
+        self.sent.append(kwargs.get("content") or (args[0] if args else kwargs))
+
+
+class Message:
+    def __init__(self, card):
+        self.components = [_component_factory(data) for data in card.view.to_components()]
+        self.deleted = False
+
+    async def delete(self):
+        self.deleted = True
+
+
+class Interaction:
+    def __init__(self, custom_id, message=None, values=None, kind=discord.InteractionType.component, components=None):
+        self.type = kind
+        self.data = {"custom_id": custom_id, "values": values or [], "components": components or []}
+        self.user = SimpleNamespace(id=7, display_name="Ada", roles=[], name="ada")
+        self.channel = None
+        self.message = message
+        self.response, self.followup = Response(), Followup()
+        self.edits = []
+
+    async def edit_original_response(self, **kwargs):
+        self.edits.append(kwargs)
+
+
+class Allow:
+    sections = {}
+
+    def allows(self, *args):
+        return True
+
+    def is_admin(self, user):
+        return True
+
+
+def make(sections):
+    service, _, _ = make_service(sections)
+    connection = Connection()
+    service.connection = connection
+    service.job.connection = connection
+    service.cache.connection = connection
+    service.webcams.connection = connection
+    service.current_status = "ready"
+    pages = Pages(service)
+    router = ComponentRouter(service, Allow(), None, Console(connection), pages)
+    return router, service, connection
+
+
+def all_texts(view):
+    return "\n".join(texts(view))
+
+
+def page_counter(view):
+    """The label of the disabled page counter button at the top right."""
+    def walk(payload):
+        if isinstance(payload, dict):
+            if payload.get("custom_id") == "mooncord:page_counter":
+                return payload.get("label")
+            payload = list(payload.values())
+        if isinstance(payload, list):
+            for value in payload:
+                found = walk(value)
+                if found:
+                    return found
+        return None
+    return walk(view.to_components())
+
+
+def custom_ids(payload):
+    if isinstance(payload, dict):
+        if "custom_id" in payload:
+            yield payload["custom_id"]
+        for value in payload.values():
+            yield from custom_ids(value)
+    elif isinstance(payload, list):
+        for value in payload:
+            yield from custom_ids(value)
+
+
+def count_components(payload):
+    if isinstance(payload, list):
+        return sum(count_components(item) for item in payload)
+    if not isinstance(payload, dict):
+        return 0
+    nested = sum(count_components(payload.get(key, [])) for key in ("components", "items"))
+    return 1 + nested + (count_components(payload["accessory"]) if "accessory" in payload else 0)
+
+
+def test_gcode_pages_are_sections_with_thumbnails_and_page_state(sections):
+    async def scenario():
+        router, service, _ = make(sections)
+        await service.cache.refresh()
+        first = await router.pages.page("gcode_files")
+        payload = first.view.to_components()
+        assert len(first.files) == 5 and count_components(payload) <= 40
+        text = all_texts(first.view)
+        assert "part00.gcode" in text and "1h 2m 5s" in text and "🟢 2" in text and page_counter(first.view) == "Page 1/3"
+        ids = set(custom_ids(payload))
+        assert "mooncord:button:next_page_printlist|gcode_files:1" in ids
+        assert "mooncord:select:printlist_view_printjob|part00.gcode" in ids  # an entry button
+        assert "mooncord:select:printlist_view_printjob" not in ids  # instead of the select menu
+
+        view = Interaction("mooncord:select:printlist_view_printjob|part00.gcode", Message(first))
+        await router.dispatch(view)
+        assert card_author(Message(SimpleNamespace(view=view.edits[-1]["view"]))) == "part00.gcode"
+
+        click = Interaction("mooncord:button:next_page_printlist|gcode_files:1", Message(first))
+        await router.dispatch(click)
+        second = click.edits[-1]["view"]
+        assert page_counter(second) == "Page 2/3" and "part09.gcode" in all_texts(second)
+        back = Interaction("mooncord:button:last_page_printlist|gcode_files:1", Message(first))
+        await router.dispatch(back)
+        assert page_counter(back.edits[-1]["view"]) == "Page 3/3"  # wraps around
+
+    asyncio.run(scenario())
+
+
+def test_file_card_buttons_read_the_author_line(sections):
+    async def scenario():
+        router, service, connection = make(sections)
+        select = Interaction("mooncord:select:printlist_view_printjob", values=["sub/my_part.gcode"])
+        await router.dispatch(select)
+        fileinfo = select.edits[-1]["view"]
+        assert card_author(Message(SimpleNamespace(view=fileinfo))) == "sub/my_part.gcode"
+
+        start = Interaction("mooncord:button:printjob_start", Message(SimpleNamespace(view=fileinfo)))
+        await router.dispatch(start)
+        request = start.edits[-1]["view"]
+        assert "Start Print Job?" in all_texts(request)
+
+        accept = Interaction("mooncord:button:printjob_request_accept", Message(SimpleNamespace(view=request)))
+        await router.dispatch(accept)
+        assert ("printer.print.start", {"filename": "sub/my_part.gcode"}) in connection.calls
+        assert "Ada" in all_texts(accept.edits[-1]["view"])
+
+    asyncio.run(scenario())
+
+
+def test_exclude_select_marks_default_and_confirm_excludes_it(sections):
+    async def scenario():
+        router, service, connection = make(sections)
+        service.current_status = "printing"
+        select = Interaction("mooncord:select:exclude_objects", values=["B"])
+        await router.dispatch(select)
+        detail = select.edits[-1]
+        assert detail["attachments"] and selected_option(Message(SimpleNamespace(view=detail["view"]))) == "B"
+        confirm = Interaction("mooncord:button:exclude_confirm", Message(SimpleNamespace(view=detail["view"])))
+        await router.dispatch(confirm)
+        assert ("printer.gcode.script", {"script": "EXCLUDE_OBJECT NAME=B"}) in connection.calls
+        assert any("B" in str(text) for text in confirm.followup.sent)
+
+    asyncio.run(scenario())
+
+
+def test_temp_modal_and_submission(sections):
+    async def scenario():
+        router, service, connection = make(sections)
+        click = Interaction("mooncord:button:change_temp")
+        await router.dispatch(click)
+        modal = click.response.calls[0][1]
+        assert modal.custom_id == "mooncord:modal:temp_target"
+        assert [item.custom_id for item in modal.children] == ["extruder", "heater_bed"]
+
+        def submit(value):
+            return Interaction("mooncord:modal:temp_target", kind=discord.InteractionType.modal_submit, components=[
+                {"type": 1, "components": [{"type": 4, "custom_id": "extruder", "value": value}]}])
+
+        too_hot = submit("300")
+        await router.dispatch(too_hot)
+        assert "280" in str(too_hot.response.calls[0])
+        ok = submit("215")
+        await router.dispatch(ok)
+        assert ("printer.gcode.script", {"script": "SET_HEATER_TEMPERATURE HEATER=extruder TARGET=215"}) in connection.calls
+        assert "extruder: 215" in ok.followup.sent[0]
+
+    asyncio.run(scenario())
+
+
+def test_history_pages_start_with_the_graph(sections):
+    async def scenario():
+        router, service, _ = make(sections)
+        first = await router.pages.page("history")
+        text = all_texts(first.view)
+        assert page_counter(first.view) == "Page 1/2" and "completed" in text and any(name == "graph.png" for name, _ in first.files)
+        ids = set(custom_ids(first.view.to_components()))
+        assert "mooncord:button:next_page_history|history:1" in ids
+        second = await router.pages.page("history", 1, up=True)
+        assert "part01.gcode" in all_texts(second.view)
+        assert "mooncord:select:history_detail_select" in set(custom_ids(second.view.to_components()))
+
+        detail = Interaction("mooncord:select:history_detail_select", values=["000001"])
+        await router.dispatch(detail)
+        assert "part01.gcode" in all_texts(detail.edits[-1]["view"])
+
+    asyncio.run(scenario())
+
+
+def test_downloads_and_required_states(sections):
+    async def scenario():
+        router, service, _ = make(sections)
+        download = Interaction("mooncord:select:config_file_download", values=["printer.cfg"])
+        await router.dispatch(download)
+        assert isinstance(download.followup.sent[0]["file"], discord.File)
+
+        pause = Interaction("mooncord:button:printjob_pause")
+        await router.dispatch(pause)
+        assert pause.response.calls[0][0] == "send" and "not ready" in str(pause.response.calls[0])
+
+    asyncio.run(scenario())
+
+
+def test_toggle_timelapse_button_follows_settings(sections):
+    router, service, _ = make(sections)
+    context = service.renderer.context(service.context())
+    assert router.status.renderer.button("toggle_timelapse", context) is None
+    service.connection.server_info["components"].append("timelapse")
+    service.cache.timelapse_settings = {"enabled": True}
+    button = router.status.renderer.button("toggle_timelapse", service.renderer.context(service.context()))
+    assert button.style == discord.ButtonStyle.primary and "active" in button.label
+
+
+def test_temperature_card_has_a_button_per_heater(sections):
+    async def scenario():
+        router, service, connection = make(sections)
+        connection.state.update({
+            "heaters": {"available_heaters": ["extruder"], "available_sensors": ["extruder", "temperature_sensor chamber"]},
+            "extruder": {"temperature": 210.0, "target": 210, "power": 0.4},
+            "temperature_sensor chamber": {"temperature": 31.0},
+        })
+        card = await service.card("temperatures")
+        ids = set(custom_ids(card.view.to_components()))
+        assert {"mooncord:select:show_temp|extruder", "mooncord:select:show_temp|temperature_sensor chamber"} <= ids
+        assert "mooncord:select:show_temp" not in ids  # buttons instead of the select menu
+
+        click = Interaction("mooncord:select:show_temp|temperature_sensor chamber", Message(card))
+        await router.dispatch(click)
+        single = click.edits[-1]["view"]
+        assert "Chamber" in all_texts(single) and "Extruder" not in all_texts(single).split("\n", 1)[1]
+        assert "mooncord:button:to_temps" in custom_ids(single.to_components())
+
+    asyncio.run(scenario())

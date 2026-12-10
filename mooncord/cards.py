@@ -1,0 +1,429 @@
+"""Render the configured `[embed <id>]` messages as Components v2 cards.
+
+Each embed section of mooncord.cfg (title and text from the locale) becomes a
+container: an optional author line, a heading with an optional thumbnail, the
+description, its fields, the webcam snapshot as a media gallery, a timestamp
+footer, and persistent buttons/selects whose custom IDs start with
+`mooncord:` so they keep working after a restart.
+"""
+
+from dataclasses import dataclass, field
+from io import BytesIO
+import json
+import re
+import time
+
+import discord
+from discord import ui
+
+from .config import ASSETS_DIR, get_bool, get_list, section
+from .locale import Locale, icon, lookup, render
+from .temps import temperature_fields, temperature_rows
+
+BUTTON_PREFIX = "mooncord:button:"
+SELECT_PREFIX = "mooncord:select:"
+STYLES = {
+    "PRIMARY": discord.ButtonStyle.primary,
+    "SECONDARY": discord.ButtonStyle.secondary,
+    "SUCCESS": discord.ButtonStyle.success,
+    "DANGER": discord.ButtonStyle.danger,
+}
+TEXT_LIMIT = 3800
+STATE_SEPARATOR = "|"
+CUSTOM_ID_LIMIT = 100
+
+
+@dataclass
+class Entry:
+    """One page entry: its text and an optional small thumbnail shown beside it."""
+    text: str
+    thumbnail: tuple[str, bytes] | None = None
+    button: ui.Button | None = None
+
+
+def custom_id(prefix: str, name: str, state: str = "") -> str:
+    value = f"{prefix}{name}{STATE_SEPARATOR}{state}" if state else f"{prefix}{name}"
+    return value if len(value) <= CUSTOM_ID_LIMIT else f"{prefix}{name}"
+
+
+def split_custom_id(value: str) -> tuple[str, str]:
+    name, _, state = value.partition(STATE_SEPARATOR)
+    return name, state
+
+
+def load_theme(icon_set: str) -> dict:
+    for name in (icon_set, "acryl"):
+        try:
+            data = json.loads((ASSETS_DIR / "icon-sets" / name / "theme.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(data, dict):
+            return data
+    return {}
+
+
+def image_name(stem: str, data: bytes) -> str:
+    return f"{stem}.png" if data.startswith(b"\x89PNG") else f"{stem}.jpg"
+
+
+@dataclass
+class Card:
+    view: ui.LayoutView
+    files: list[tuple[str, bytes]] = field(default_factory=list)
+    activity: str = ""
+
+    def discord_files(self) -> list[discord.File]:
+        """Fresh file objects: a discord.File can only be sent once."""
+        return [discord.File(BytesIO(data), filename=name) for name, data in self.files]
+
+
+FIELD_SEPARATOR = "  ·  "
+MAX_SENSOR_SECTIONS = 7  # 4 components each with the divider; Discord allows 40 per message
+
+
+def field_text(name: str, value: str) -> str:
+    """One field as `**name** value`; extra value lines follow in brackets."""
+    first, *rest = [line.strip() for line in value.split("\n") if line.strip()] or [""]
+    if rest:
+        first += f" ({', '.join(rest)})"
+    return f"**{name}** {first}".strip() if name else first
+
+
+def fields_view(fields: list[tuple[str, str]]) -> str:
+    """Fields two per line, the closest Components v2 gets to inline embed fields."""
+    texts = [field_text(name, value) for name, value in fields]
+    return "\n".join(FIELD_SEPARATOR.join(texts[start:start + 2]) for start in range(0, len(texts), 2))
+
+
+def _colour(value: str) -> discord.Colour | None:
+    value = value.strip().lstrip("#")
+    if re.fullmatch(r"[0-9a-fA-F]{6}", value):
+        return discord.Colour(int(value, 16))
+    return None
+
+
+class CardRenderer:
+    def __init__(self, sections: dict, locale: Locale, theme: dict) -> None:
+        self.sections = sections
+        self.locale = locale
+        self.theme = theme
+
+    def context(self, values: dict) -> dict:
+        return {**self.locale.data, "locale": self.locale.data, "theme": self.theme, "config": self.sections, **values}
+
+    def text(self, template: object, context: dict) -> str:
+        return render(template, context).strip() if isinstance(template, str) else ""
+
+    def render(
+        self,
+        embed_id: str,
+        context: dict,
+        *,
+        thumbnail: tuple[str, bytes] | None = None,
+        image: tuple[str, bytes] | None = None,
+        colour: str | None = None,
+        selects: dict[str, list] | None = None,
+        select_defaults: dict[str, str] | None = None,
+        extra_fields: list[tuple[str, str]] | None = None,
+        description: str | None = None,
+        buttons: bool = True,
+        entries: list[Entry] | None = None,
+        state: str = "",
+    ) -> Card:
+        config = section(self.sections, f"embed {embed_id}")
+        strings = self.locale.get(f"embeds.{embed_id}", {})
+        strings = strings if isinstance(strings, dict) else {}
+        context = self.context(context)
+        files: list[tuple[str, bytes]] = []
+
+        accent = _colour(colour or self.text(config.get("color", ""), context))
+        container = ui.Container(accent_colour=accent)
+
+        author = self.text(config.get("author"), context)
+        if author and author != "N/A":
+            container.add_item(ui.TextDisplay(f"-# {discord.utils.escape_markdown(author)[:250]}"))
+
+        title = self.text(strings.get("title"), context) or embed_id.replace("_", " ").title()
+        if description is None:
+            description = self.text(config.get("description") or strings.get("description"), context)
+        heading = f"## {title}" + (f"\n{description}" if description else "")
+        footer = self.text(config.get("footer") or strings.get("footer"), context)
+        if footer and re.fullmatch(r"\d+/\d+", str(context.get("pages", ""))):
+            # Paginated: the page counter goes to the top right, where a thumbnail would be.
+            container.add_item(ui.Section(ui.TextDisplay(heading[:TEXT_LIMIT]), accessory=ui.Button(
+                custom_id="mooncord:page_counter", label=footer[:80], disabled=True,
+                style=discord.ButtonStyle.secondary,
+            )))
+            footer = ""
+        elif thumbnail is not None:
+            files.append(thumbnail)
+            container.add_item(ui.Section(
+                ui.TextDisplay(heading[:TEXT_LIMIT]), accessory=ui.Thumbnail(media=f"attachment://{thumbnail[0]}")
+            ))
+        else:
+            container.add_item(ui.TextDisplay(heading[:TEXT_LIMIT]))
+
+        if entries:
+            container.add_item(ui.Separator(visible=False))
+            for index, entry in enumerate(entries):
+                if index:
+                    container.add_item(ui.Separator(spacing=discord.SeparatorSpacing.small))
+                text = ui.TextDisplay(entry.text[:TEXT_LIMIT])
+                if entry.thumbnail is not None:
+                    files.append(entry.thumbnail)
+                    container.add_item(ui.Section(text, accessory=ui.Thumbnail(media=f"attachment://{entry.thumbnail[0]}")))
+                else:
+                    container.add_item(text)
+                if entry.button is not None:
+                    container.add_item(ui.ActionRow(entry.button))
+
+        sensor_select = config.get("sensor_buttons", "")
+        if sensor_select:
+            self._sensor_sections(container, sensor_select, context, (selects or {}).get(sensor_select, []),
+                                  (select_defaults or {}).get(sensor_select))
+
+        blocks = self._fields(config, context, skip={"temps"} if sensor_select else set())
+        blocks[0] = blocks[0] + (extra_fields or [])
+        for index, block in enumerate(block for block in blocks if block):
+            # A little space below the heading, a thin divider between field groups.
+            container.add_item(ui.Separator(visible=index > 0, spacing=discord.SeparatorSpacing.small))
+            container.add_item(ui.TextDisplay(fields_view(block)[:TEXT_LIMIT]))
+
+        if image is not None:
+            files.append(image)
+            container.add_item(ui.MediaGallery(discord.MediaGalleryItem(media=f"attachment://{image[0]}")))
+
+        if config.get("timestamp", "").lower() == "true":
+            footer = f"{footer} <t:{int(time.time())}:f>".strip()
+        if footer:
+            container.add_item(ui.TextDisplay(f"-# {footer}"))
+
+        if buttons:
+            components = self.components(config, context, selects or {}, select_defaults or {}, state)
+            if components:
+                container.add_item(ui.Separator(visible=False, spacing=discord.SeparatorSpacing.small))
+                for row in components:
+                    container.add_item(row)
+
+        view = ui.LayoutView(timeout=None)
+        view.add_item(container)
+        activity = self.text(strings.get("activity"), context)
+        return Card(view, files, activity)
+
+    def _sensor_sections(
+        self, container: ui.Container, select: str, context: dict, items: list, default: str | None,
+    ) -> None:
+        """Each heater and sensor as its own section, with its button (from `select`) beside it.
+
+        Sensors without a button (fans) follow as plain lines.
+        """
+        rows = temperature_rows(self.sections, self.locale, context.get("state", {}),
+                                only=context.get("temperature_filter"))
+        options = {option.value: option for option in self.select_options(select, context, items)}
+        strings = self.locale.get(f"selections.{select}", {})
+        label = str((strings if isinstance(strings, dict) else {}).get("button") or "") or None
+        plain, sections = [], 0
+        container.add_item(ui.Separator(visible=False, spacing=discord.SeparatorSpacing.small))
+        for key, name, value in rows:
+            first, *details = value.split("\n")
+            text = f"**{name}**  {first}" + (f"\n-# {' · '.join(details)}" if details else "")
+            option = options.get(key)
+            if option is None or sections >= MAX_SENSOR_SECTIONS:
+                plain.append(field_text(name, value))
+                continue
+            if sections:
+                container.add_item(ui.Separator(spacing=discord.SeparatorSpacing.small))
+            sections += 1
+            container.add_item(ui.Section(ui.TextDisplay(text[:TEXT_LIMIT]), accessory=ui.Button(
+                custom_id=f"{SELECT_PREFIX}{select}{STATE_SEPARATOR}{key}"[:CUSTOM_ID_LIMIT],
+                label=label, emoji=section(self.sections, f"select_menu {select}").get("button_emoji") or "🔍",
+                style=discord.ButtonStyle.primary if key == default else discord.ButtonStyle.secondary,
+            )))
+        if plain:
+            container.add_item(ui.Separator(spacing=discord.SeparatorSpacing.small))
+            container.add_item(ui.TextDisplay("\n".join(plain)[:TEXT_LIMIT]))
+
+    def _fields(self, config: dict, context: dict, skip: set[str] = frozenset()) -> list[list[tuple[str, str]]]:
+        """The configured fields as the first group, then one group per partial."""
+        fields = []
+        index = 1
+        while f"field{index}_name" in config or f"field{index}_value" in config:
+            name = self.text(config.get(f"field{index}_name"), context)
+            value = self.text(config.get(f"field{index}_value"), context)
+            if value and "N/A" not in value:
+                fields.append((name, value))
+            index += 1
+        return [fields] + [self.partial(partial, context) for partial in get_list(config, "partials") if partial not in skip]
+
+    def partial(self, name: str, context: dict) -> list[tuple[str, str]]:
+        state = context.get("state", {})
+        if name in {"minimal_temp", "minimal_temps", "temp", "temps"}:
+            return temperature_fields(self.sections, self.locale, state, minimal=name.startswith("minimal"),
+                                      only=context.get("temperature_filter"))
+        if name == "print_history":
+            stats = lookup(context, "print_stats.stats", {})
+            rows = []
+            for status, count in (stats.items() if isinstance(stats, dict) else ()):
+                rows.append((f"{icon(self.sections, status)} {status}".strip(), str(count)))
+            return rows
+        if name == "spoolman":
+            spool = context.get("spoolman")
+            if not isinstance(spool, dict):
+                return []
+            label = self.locale.text("embeds.fields.active_spool", "Active spool")
+            if spool.get("spool_id") is None:
+                return [(label, self.locale.text("messages.answers.empty_spool", "No spool"))]
+            return [(label, f"{self.locale.text('messages.answers.current_spool', 'Spool')} {spool['spool_id']}")]
+        if name == "power_devices":
+            rows = []
+            for device in context.get("power_devices", []) or []:
+                if isinstance(device, dict) and isinstance(device.get("device"), str):
+                    on = device.get("status") == "on"
+                    symbol = icon(self.sections, "power_device_on" if on else "power_device_off")
+                    label = self.locale.text(f"embeds.fields.{'on' if on else 'off'}", "On" if on else "Off", icon=symbol)
+                    rows.append((discord.utils.escape_markdown(device["device"]), label))
+            return rows
+        if name == "versions":
+            versions = lookup(context, "updates.version_info", {})
+            rows = []
+            for component, data in (versions.items() if isinstance(versions, dict) else ()):
+                if component != "system" and isinstance(data, dict) and data.get("version"):
+                    version = str(data["version"])
+                    if data.get("remote_version") and data["remote_version"] != data["version"]:
+                        version += f" **({data['remote_version']})**"
+                    rows.append((component, version))
+            return rows
+        if name == "updates":
+            versions = lookup(context, "updates.version_info", {})
+            rows = []
+            for component, data in (versions.items() if isinstance(versions, dict) else ()):
+                if not isinstance(data, dict):
+                    continue
+                if component == "system":
+                    rows.append((self.locale.text("embeds.fields.system", "System"),
+                                 f"{self.locale.text('embeds.fields.packages', 'Packages')}: {data.get('package_count', 0)}"))
+                elif data.get("version"):
+                    remote = data.get("remote_version")
+                    rows.append((component, f"{data['version']}" + (f" → 🆕 {remote}" if remote and remote != data["version"] else "")))
+            return rows
+        return []
+
+    def components(
+        self, config: dict, context: dict, selects: dict[str, list], defaults: dict[str, str], state: str = "",
+    ) -> list[ui.ActionRow]:
+        rows: list[ui.ActionRow] = []
+        buttons = [self.button(name, context, state) for name in get_list(config, "buttons")]
+        buttons = [button for button in buttons if button is not None]
+        try:
+            per_row = max(1, min(5, int(config.get("buttons_per_row") or 5)))
+        except ValueError:
+            per_row = 5
+        for offset in range(0, len(buttons), per_row):
+            rows.append(ui.ActionRow(*buttons[offset : offset + per_row]))
+        for name in [] if get_bool(config, "entry_buttons") else get_list(config, "select_menus"):
+            if name == config.get("sensor_buttons"):
+                continue  # already beside each sensor
+            if get_bool(section(self.sections, f"select_menu {name}"), "option_buttons"):
+                rows.extend(self.option_buttons(name, context, selects.get(name, []), defaults.get(name), per_row))
+                continue
+            select = self.select(name, context, selects.get(name, []), defaults.get(name))
+            if select is not None:
+                rows.append(ui.ActionRow(select))
+        return rows
+
+    def option_buttons(
+        self, name: str, context: dict, items: list, default: str | None, per_row: int = 5,
+    ) -> list[ui.ActionRow]:
+        """A select menu shown as one button per option (`option_buttons: true`); the current one is highlighted."""
+        buttons = [
+            ui.Button(
+                custom_id=f"{SELECT_PREFIX}{name}{STATE_SEPARATOR}{option.value}"[:CUSTOM_ID_LIMIT],
+                label=option.label[:80], emoji=option.emoji,
+                style=discord.ButtonStyle.primary if option.value == default else discord.ButtonStyle.secondary,
+            )
+            for option in self.select_options(name, context, items)
+        ]
+        return [ui.ActionRow(*buttons[start:start + per_row]) for start in range(0, len(buttons), per_row)]
+
+    def select_options(self, name: str, context: dict, items: list) -> list[discord.SelectOption]:
+        config = section(self.sections, f"select_menu {name}")
+        strings = self.locale.get(f"selections.{name}", {})
+        strings = strings if isinstance(strings, dict) else {}
+        options: list[discord.SelectOption] = []
+        for item in items[:25]:
+            emoji = None
+            if isinstance(item, tuple):
+                label, value = item
+                description = None
+            else:
+                values = {**context, "data": item}
+                label = self.text(strings.get("option_label") or "${data.label}", values)
+                value = self.text(config.get("option_value") or "${data.value}", values)
+                description = self.text(strings.get("option_description"), values) or None
+                emoji = item.get("emoji") if isinstance(item, dict) else None
+            label, value = str(label)[:100] or str(value)[:100], str(value)[:100]
+            if not value or any(option.value == value for option in options):
+                continue
+            options.append(discord.SelectOption(
+                label=label, value=value, description=description[:100] if description else None, emoji=emoji or None,
+            ))
+        return options
+
+    def select(self, name: str, context: dict, items: list, default: str | None = None) -> ui.Select | None:
+        config = section(self.sections, f"select_menu {name}")
+        strings = self.locale.get(f"selections.{name}", {})
+        strings = strings if isinstance(strings, dict) else {}
+        options = self.select_options(name, context, items)
+        for option in options:
+            option.default = option.value == default
+        try:
+            minimum = int(config.get("min_entries") or 1)
+        except ValueError:
+            minimum = 1
+        if not options or len(options) < minimum:
+            return None
+        try:
+            max_values = int(float(self.text(config.get("max_value") or "1", context) or 1))
+        except ValueError:
+            max_values = 1
+        return ui.Select(
+            custom_id=custom_id(SELECT_PREFIX, name), placeholder=str(strings.get("label") or "")[:150] or None,
+            options=options, min_values=1, max_values=max(1, min(max_values, len(options))),
+        )
+
+    def button(self, name: str, context: dict | None = None, state: str = "") -> ui.Button | None:
+        config = section(self.sections, f"button {name}")
+        if not config:
+            return None
+        context = context if context is not None else self.context({})
+        if self.text(config.get("enabled", "true"), context).lower() == "false":
+            return None
+        for path in get_list(config, "required_cache"):
+            if not lookup(context, path):
+                return None
+        label = self.text(self.locale.get(f"buttons.{name}.label"), context) or None
+        emoji = config.get("emoji") or None
+        if label is None and emoji is None:
+            label = name.replace("_", " ").title()
+        style = self.text(config.get("style", ""), context).strip("'\"").upper()
+        return ui.Button(
+            custom_id=custom_id(BUTTON_PREFIX, name, state), label=label[:80] if label else None, emoji=emoji,
+            style=STYLES.get(style, discord.ButtonStyle.secondary),
+        )
+
+    def entry_button(self, select: str, entry: dict, state: str, context: dict) -> ui.Button:
+        """A button that picks one entry, in place of choosing it in the select menu."""
+        config = section(self.sections, f"select_menu {select}")
+        strings = self.locale.get(f"selections.{select}", {})
+        strings = strings if isinstance(strings, dict) else {}
+        return ui.Button(
+            custom_id=f"{SELECT_PREFIX}{select}{STATE_SEPARATOR}{state}"[:CUSTOM_ID_LIMIT],
+            label=str(strings.get("button") or "…")[:80], emoji=config.get("button_emoji") or None,
+            style=STYLES.get(config.get("button_style", "").upper(), discord.ButtonStyle.secondary),
+        )
+
+    def label(self, name: str, context: dict | None = None) -> str:
+        """A button's emoji and label, the `${button_label}` of messages."""
+        config = section(self.sections, f"button {name}")
+        text = self.text(self.locale.get(f"buttons.{name}.label"), context or self.context({}))
+        return f"{config.get('emoji', '')} {text}".strip()

@@ -7,10 +7,17 @@ name = "mooncord"
 version = "2.0.0.dev0"
 description = "Mooncord integration for Moonraker and Discord"
 requires-python = ">=3.10"
-dependencies = ["aiohttp>=3.10,<4", "discord.py>=2.6,<3"]
+dependencies = ["aiohttp>=3.10,<4", "discord.py>=2.6,<3", "Pillow>=10.1"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
 
 [project.scripts]
 mooncord = "mooncord.__main__:main"
 
 [tool.setuptools]
 packages = ["mooncord"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["tests"]

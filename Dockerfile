@@ -1,22 +1,18 @@
-FROM node:16-alpine as builder
+FROM python:3.12-slim
 
 WORKDIR /app
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg tini \
+    && rm -rf /var/lib/apt/lists/*
 
 COPY . .
 
-RUN npm ci
-RUN npm run build
+RUN pip install --no-cache-dir -e . \
+    && useradd --create-home mooncord
 
-FROM node:16-alpine
+USER mooncord
 
-WORKDIR /app
-
-RUN apk add --no-cache tini ffmpeg
-
-# Since dist/ will not contain everything needed to run Mooncord, copy all of /app for now
-COPY --from=builder /app/ /app/
-
-USER node
-
-ENTRYPOINT ["/sbin/tini", "--"]
-CMD ["node", "/app/dist/index.js"]
+# Mount the directory containing mooncord.cfg at /config.
+ENTRYPOINT ["/usr/bin/tini", "--", "mooncord"]
+CMD ["/config"]

@@ -2,6 +2,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
 
+PACKAGE_ROOT = Path(__file__).resolve().parent.parent
+DEFAULTS_DIR = PACKAGE_ROOT / "scripts"
+ASSETS_DIR = PACKAGE_ROOT / "assets"
+LOCALES_DIR = PACKAGE_ROOT / "locales"
+
 
 @dataclass(frozen=True)
 class MoonrakerConfig:
@@ -31,7 +36,12 @@ class MooncordConfig:
 
     @classmethod
     def load(cls, config_dir: Path) -> "MooncordConfig":
-        sections = _read_sections(config_dir, config_dir / "mooncord.cfg")
+        sections = {}
+        defaults = DEFAULTS_DIR / "mooncord_full.cfg"
+        if defaults.is_file():
+            sections = _read_sections(DEFAULTS_DIR, defaults)
+        for name, values in _read_sections(config_dir, config_dir / "mooncord.cfg").items():
+            sections.setdefault(name, {}).update(values)
         settings = sections.get("connection", {})
         url = _connection_url("moonraker_url", _text(settings, "moonraker_url", "http://127.0.0.1"))
         moonraker = MoonrakerConfig(
@@ -104,3 +114,31 @@ def _read_sections(config_dir: Path, path: Path, parents: tuple[Path, ...] = ())
                 section[key] = value.strip().strip("'")
                 list_key = key if not section[key] else None
     return sections
+
+
+def section(sections: dict, name: str) -> dict:
+    value = sections.get(name, {})
+    return value if isinstance(value, dict) else {}
+
+
+def get_bool(values: dict, key: str, default: bool = False) -> bool:
+    value = values.get(key)
+    if isinstance(value, str) and value.strip():
+        return value.strip().lower() in {"true", "yes", "1", "on"}
+    return default
+
+
+def get_float(values: dict, key: str, default: float) -> float:
+    try:
+        return float(values.get(key, default))
+    except (TypeError, ValueError):
+        return default
+
+
+def get_list(values: dict, key: str) -> list[str]:
+    value = values.get(key)
+    if isinstance(value, list):
+        return [item for item in value if item]
+    if isinstance(value, str) and value.strip():
+        return [value.strip()]
+    return []

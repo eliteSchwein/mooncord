@@ -37,6 +37,19 @@ class Permissions:
         return False
 
 
+    def is_admin(self, user: discord.User | discord.Member) -> bool:
+        """Controllers and Mooncord administrators (the TypeScript isBotAdmin/isController checks)."""
+        settings = self.database.data["permissions"]
+        admins = settings["admins"]
+        user_id = str(user.id)
+        roles = {str(role.id) for role in getattr(user, "roles", ())}
+        return (
+            user_id in ids(settings.get("controllers"))
+            or user_id in ids(admins.get("users"))
+            or bool(roles & ids(admins.get("roles")))
+        )
+
+
 def _enabled(section: dict, key: str, default: bool) -> bool:
     value = section.get(key)
     return default if value is None else str(value).lower() == "true"

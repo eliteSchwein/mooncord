@@ -20,6 +20,10 @@ class MoonrakerError(Exception):
         self.status = status
 
 
+class FileTooLarge(MoonrakerError):
+    """A download exceeded the requested size limit."""
+
+
 class MoonrakerClient:
     def __init__(self, config: MoonrakerConfig, timeout: float = 10) -> None:
         self.config = config
@@ -118,7 +122,7 @@ class MoonrakerClient:
         except (OSError, ValueError) as error:
             raise MoonrakerError("Could not download file from Moonraker") from error
         if len(data) > limit:
-            raise MoonrakerError(f"The file exceeds the Discord upload limit of {limit:,} bytes")
+            raise FileTooLarge(f"The file exceeds the Discord upload limit of {limit:,} bytes")
         return data
 
     async def upload(self, filename: str, data: bytes, root: str, directory: str = "") -> None:
