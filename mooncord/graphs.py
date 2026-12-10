@@ -5,16 +5,39 @@ they are drawn with Pillow. Colours come from the `[icon ...]` and
 `[color ...]` sections of the config.
 """
 
+from collections.abc import Callable
+import functools
 from io import BytesIO
+import logging
 from math import ceil
+import time
 
 from PIL import Image, ImageDraw, ImageFont
 
 from .config import ASSETS_DIR
 
+logger = logging.getLogger(__name__)
+
 FONT_PATH = ASSETS_DIR / "fonts" / "Arial.ttf"
 GRID = (172, 172, 172, 60)
 LABEL = (128, 128, 128, 255)
+
+
+def _logged(describe: Callable[..., str]):
+    """Log each rendered graph: what it shows, its size and how long it took."""
+    def decorate(render):
+        @functools.wraps(render)
+        def wrapper(*args, **kwargs):
+            started = time.perf_counter()
+            data = render(*args, **kwargs)
+            took = (time.perf_counter() - started) * 1000
+            if data is None:
+                logger.info("Skipped the %s: no data", describe(*args, **kwargs))
+            else:
+                logger.info("Rendered the %s (%.1f KB in %.0f ms)", describe(*args, **kwargs), len(data) / 1000, took)
+            return data
+        return wrapper
+    return decorate
 
 
 def _font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
@@ -48,8 +71,11 @@ def _numbers(values: object) -> list[float]:
     return [float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else 0.0 for value in values]
 
 
+@_logged(lambda store, sensors, *args, show_power=True, **kwargs:
+         f"temperature graph for {sensors[0] if len(sensors) == 1 else f'{len(sensors)} sensors'}"
+         + (" with power" if (args[2] if len(args) > 2 else show_power) else ""))
 def temperature_history(
-    store: dict, sensors: list[str], colors: dict[str, dict], labels: dict[str, str],
+    store: dict, sensors: list[str], colors: dict[str, dict], labels: dict[str, str], show_power: bool = True,
 ) -> bytes | None:
     """Temperature lines, dashed target areas and heater power of Moonraker's temperature store."""
     series = []
@@ -61,7 +87,8 @@ def temperature_history(
         if not temperatures:
             continue
         colour = colors.get(sensor, {}).get("color", "ffffff")
-        series.append((sensor, temperatures, _numbers(data.get("targets")), _numbers(data.get("powers")), colour))
+        powers = _numbers(data.get("powers")) if show_power else []
+        series.append((sensor, temperatures, _numbers(data.get("targets")), powers, colour))
     if not series:
         return None
 
@@ -70,7 +97,7 @@ def temperature_history(
     peak = max([max(entry[1]) for entry in series] + [max(entry[2], default=0) for entry in series])
     top = max(50, ceil((peak + 10) / 50) * 50)
 
-    left, right, upper, lower = 130, 120 if has_power else 30, 30, 70
+    left, right, upper, lower = 130, 120 if has_power else 30, 30, 30
     plot_width, plot_height = 1200, 600
     width, height = left + plot_width + right, upper + plot_height + lower
     image = Image.new("RGBA", (width, height), (0, 0, 0, 0))
@@ -84,34 +111,44 @@ def temperature_history(
         return left + plot_width * (index + samples - count) / max(1, samples - 1)
 
     tick = 50 if top <= 400 else 100
+    grid_lines: list = []
     for value in range(0, top + 1, tick):
         line_y = y(value, top)
-        draw.line([(left, line_y), (left + plot_width, line_y)], fill=GRID, width=2)
+        layer_line = [(left, line_y), (left + plot_width, line_y)]
+        grid_lines.append(layer_line)
         draw.text((left - 12, line_y), str(value), font=axis_font, fill=LABEL, anchor="rm")
     if has_power:
         for percent in range(0, 101, 25):
             draw.text((left + plot_width + 12, y(percent / 100, 1.0)), str(percent), font=axis_font, fill=LABEL, anchor="lm")
 
-    for sensor, temperatures, targets, powers, colour in series:
+    def layer(paint) -> None:
+        # Pillow replaces pixels instead of blending translucent shapes, so every translucent
+        # shape goes on its own layer; otherwise a target area would erase the lines below it.
+        overlay = Image.new("RGBA", image.size, (0, 0, 0, 0))
+        paint(ImageDraw.Draw(overlay))
+        image.alpha_composite(overlay)
+
+    layer(lambda canvas: [canvas.line(line, fill=GRID, width=2) for line in grid_lines])
+    for _sensor, temperatures, targets, powers, colour in series:
         if targets and max(targets) > 0:
             points = [(x(index, len(targets)), y(value, top)) for index, value in enumerate(targets)]
-            draw.polygon([(points[0][0], upper + plot_height), *points, (points[-1][0], upper + plot_height)],
-                         fill=rgba(colour, 24))
-            for start in range(0, len(points) - 1, 8):
-                draw.line(points[start:start + 5], fill=rgba(colour, 110), width=3)
+            area = [(points[0][0], upper + plot_height), *points, (points[-1][0], upper + plot_height)]
+            layer(lambda canvas, area=area, colour=colour: canvas.polygon(area, fill=rgba(colour, 24)))
+
+            def dashes(canvas, points=points, colour=colour) -> None:
+                for start in range(0, len(points) - 1, 8):
+                    canvas.line(points[start:start + 5], fill=rgba(colour, 110), width=3)
+
+            layer(dashes)
         if powers and max(powers) > 0:
             points = [(x(index, len(powers)), y(value, 1.0)) for index, value in enumerate(powers)]
-            draw.line(points, fill=rgba(colour, 90), width=2)
+            layer(lambda canvas, points=points, colour=colour: canvas.line(points, fill=rgba(colour, 90), width=2))
+    # The temperature lines last, on top of every target area and power line.
+    for _sensor, temperatures, _targets, _powers, colour in series:
         points = [(x(index, len(temperatures)), y(value, top)) for index, value in enumerate(temperatures)]
         draw.line(points, fill=rgba(colour), width=5, joint="curve")
 
-    legend_x = left
-    for sensor, _temperatures, _targets, _powers, colour in series:
-        name = sensor.split(" ", 1)[-1]
-        draw.rounded_rectangle([legend_x, height - 45, legend_x + 26, height - 19], 6, fill=rgba(colour))
-        draw.text((legend_x + 36, height - 32), name, font=axis_font, fill=LABEL, anchor="lm")
-        legend_x += 36 + int(draw.textlength(name, font=axis_font)) + 40
-
+    # No legend: each sensor's colour is shown beside it on the card.
     vertical = Image.new("RGBA", (plot_height, 50), (0, 0, 0, 0))
     ImageDraw.Draw(vertical).text((plot_height / 2, 25), labels.get("temperature", "°C"),
                                   font=label_font, fill=LABEL, anchor="mm")
@@ -124,6 +161,7 @@ def temperature_history(
     return _png(image)
 
 
+@_logged(lambda stats, *args, **kwargs: f"history graph ({sum(c for c in stats.values() if c > 0)} jobs)")
 def history_donut(stats: dict[str, int], colors: dict[str, str]) -> bytes | None:
     """A donut of print job results, one slice per status."""
     total = sum(count for count in stats.values() if count > 0)
@@ -149,6 +187,7 @@ def history_donut(stats: dict[str, int], colors: dict[str, str]) -> bytes | None
     return _png(image)
 
 
+@_logged(lambda objects, *args, **kwargs: f"exclude object map ({len(objects)} objects)")
 def exclude_map(
     objects: list[dict], excluded: list[str], current: str | None, selected: str | None,
     axis_minimum: list | None, axis_maximum: list | None, colors: dict[str, str],

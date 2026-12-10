@@ -22,7 +22,7 @@ FILE_ROOTS = {
     "timelapse": "timelapse_files",
 }
 HISTORY_CHUNK = 50
-TEMP_COLORS = 7
+TEMP_COLORS = 9
 
 
 class DataCache:

@@ -78,7 +78,9 @@ class Card:
 
 
 FIELD_SEPARATOR = "  ·  "
-MAX_SENSOR_SECTIONS = 7  # 4 components each with the divider; Discord allows 40 per message
+# Each sensor section costs 3 of Discord's 40 components per message, plus 1 for its divider.
+MAX_SENSOR_SECTIONS = 10
+COMPONENT_LIMIT = 40
 
 
 CODE_PARTIALS = {"versions", "updates"}  # software and versions, shown as an aligned code block
@@ -93,6 +95,16 @@ def code_view(fields: list[tuple[str, str]]) -> str:
     width = max((len(name) for name, _ in fields), default=0)
     rows = "\n".join(f"{name.ljust(width)}  {value}" for name, value in fields).replace("`", "'")
     return f"{FENCE}\n{rows}\n{FENCE}"
+
+
+def component_count(payload: object) -> int:
+    """Components as Discord counts them towards the limit (media gallery items are not components)."""
+    if isinstance(payload, list):
+        return sum(component_count(item) for item in payload)
+    if not isinstance(payload, dict):
+        return 0
+    own = 1 if "type" in payload else 0
+    return own + sum(component_count(payload.get(key)) for key in ("components", "accessory"))
 
 
 def field_text(name: str, value: str) -> str:
@@ -193,9 +205,10 @@ class CardRenderer:
                     container.add_item(ui.ActionRow(entry.button))
 
         sensor_select = config.get("sensor_buttons", "")
+        dividers: list[ui.Separator] = []
         if sensor_select:
-            self._sensor_sections(container, sensor_select, context, (selects or {}).get(sensor_select, []),
-                                  (select_defaults or {}).get(sensor_select))
+            dividers = self._sensor_sections(container, sensor_select, context, (selects or {}).get(sensor_select, []),
+                                             (select_defaults or {}).get(sensor_select))
 
         blocks = self._fields(config, context, skip={"temps"} if sensor_select else set())
         blocks[0] = blocks[0] + (extra_fields or [])
@@ -217,10 +230,16 @@ class CardRenderer:
         if buttons:
             components = self.components(config, context, selects or {}, select_defaults or {}, state)
             if components:
-                # A divider above the page buttons; other cards just leave a gap.
-                container.add_item(ui.Separator(visible=paginated, spacing=discord.SeparatorSpacing.small))
+                # A divider above the page buttons; other cards just leave a gap
+                # (none on the sensor card, which needs every component it can get).
+                if not sensor_select:
+                    container.add_item(ui.Separator(visible=paginated, spacing=discord.SeparatorSpacing.small))
                 for row in components:
                     container.add_item(row)
+
+        if dividers and component_count(container.to_component_dict()) > COMPONENT_LIMIT:
+            for divider in dividers:  # too many sensors: every sensor keeps its button, the dividers go
+                container.remove_item(divider)
 
         view = ui.LayoutView(timeout=None)
         view.add_item(container)
@@ -229,27 +248,30 @@ class CardRenderer:
 
     def _sensor_sections(
         self, container: ui.Container, select: str, context: dict, items: list, default: str | None,
-    ) -> None:
+    ) -> list[ui.Separator]:
         """Each heater and sensor as its own section, with its button (from `select`) beside it.
 
-        Sensors without a button (fans) follow as plain lines.
+        Fans are left out. Returns the dividers between the sections, which `render`
+        removes again if the message would exceed Discord's component limit.
         """
         rows = temperature_rows(self.sections, self.locale, context.get("state", {}),
                                 only=context.get("temperature_filter"))
         options = {option.value: option for option in self.select_options(select, context, items)}
         strings = self.locale.get(f"selections.{select}", {})
         label = str((strings if isinstance(strings, dict) else {}).get("button") or "") or None
+        dividers: list[ui.Separator] = []
         plain, sections = [], 0
-        container.add_item(ui.Separator(visible=False, spacing=discord.SeparatorSpacing.small))
         for key, name, value in rows:
+            if key not in options:
+                continue  # fans: no temperature, nothing to view
             first, *details = value.split("\n")
             text = f"**{name}**  {first}" + (f"\n-# {' · '.join(details)}" if details else "")
-            option = options.get(key)
-            if option is None or sections >= MAX_SENSOR_SECTIONS:
+            if sections >= MAX_SENSOR_SECTIONS:
                 plain.append(field_text(name, value))
                 continue
             if sections:
-                container.add_item(ui.Separator(spacing=discord.SeparatorSpacing.small))
+                dividers.append(ui.Separator(spacing=discord.SeparatorSpacing.small))
+                container.add_item(dividers[-1])
             sections += 1
             container.add_item(ui.Section(ui.TextDisplay(text[:TEXT_LIMIT]), accessory=ui.Button(
                 custom_id=f"{SELECT_PREFIX}{select}{STATE_SEPARATOR}{key}"[:CUSTOM_ID_LIMIT],
@@ -259,6 +281,7 @@ class CardRenderer:
         if plain:
             container.add_item(ui.Separator(spacing=discord.SeparatorSpacing.small))
             container.add_item(ui.TextDisplay("\n".join(plain)[:TEXT_LIMIT]))
+        return dividers
 
     def _fields(self, config: dict, context: dict, skip: set[str] = frozenset()) -> list[list[tuple[str, str]]]:
         """The configured fields as the first group, then one group per partial."""

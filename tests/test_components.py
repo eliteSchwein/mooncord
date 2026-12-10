@@ -344,3 +344,28 @@ def test_timelapse_is_a_components_v2_card_that_returns_to_the_list(sections, mo
         assert "attachment://my_print.mp4" in payload and "mooncord:button:to_timelapselist" in payload
 
     asyncio.run(scenario())
+
+
+def test_temperature_overview_drops_dividers_before_exceeding_the_limit(sections):
+    from mooncord.cards import component_count
+
+    async def scenario():
+        router, service, connection = make(sections)
+        names = ["extruder", "heater_bed"] + [f"temperature_sensor s{index}" for index in range(8)]
+        connection.state.update({
+            "heaters": {"available_heaters": names[:2], "available_sensors": names},
+            "fan": {"speed": 0.5}, "heater_fan hotend_fan": {"speed": 1.0},
+        })
+        for name in names:
+            connection.state[name] = {"temperature": 30.0}
+        for count, expect_dividers in ((5, True), (10, False)):
+            connection.state["heaters"]["available_sensors"] = names[:count]
+            card = await service.card("temperatures")
+            payload = card.view.to_components()
+            ids = [i for i in custom_ids(payload) if i.startswith("mooncord:select:show_temp|")]
+            dividers = [c for c in payload[0]["components"] if c["type"] == 14 and c.get("divider")]
+            assert len(ids) == count and component_count(payload) <= 40
+            assert bool(dividers) is expect_dividers
+            assert "Fan" not in all_texts(card.view)  # fans are left out
+
+    asyncio.run(scenario())

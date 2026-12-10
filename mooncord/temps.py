@@ -103,10 +103,9 @@ def temperature_rows(
                 value = _number(data.get(field))
                 if value is not None:
                     details.append(f"{label(name)} {value:.1f} {unit}")
-            if key in colors and temperature is not None:
-                details.append(colors[key]["icon"])  # the line colour in the temperature graph
             group = 0 if kind in HEATER_TYPES else 2 if kind in FAN_TYPES else 1
-            fields.append((group, key, f"{symbol} {_title(key)}".strip(), "\n".join([main, *details]).strip()))
+            colour = colors.get(key, {}).get("icon", "") if temperature is not None else ""  # its line in the graph
+            fields.append((group, key, f"{colour} {symbol} {_title(key)}".strip(), "\n".join([main, *details]).strip()))
     # Heaters first, then sensors, then fans.
     return [(key, name, value) for _group, key, name, value in sorted(fields, key=lambda field: field[0])]
 

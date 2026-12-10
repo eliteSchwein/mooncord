@@ -202,7 +202,9 @@ class StatusService:
         state = self.connection.state
         sensors = [sensor for sensor in temperature_sensors(state) if not only or sensor == only]
         labels = {key: self.locale.text(f"graph.temp_history.{key}", key) for key in ("temperature", "power")}
-        return await asyncio.to_thread(graphs.temperature_history, store, sensors, temperature_colors(self.sections, state), labels)
+        # Heater power only on a single sensor's graph; the overview shows just the temperatures.
+        return await asyncio.to_thread(graphs.temperature_history, store, sensors,
+                                       temperature_colors(self.sections, state), labels, bool(only))
 
     async def exclude_graph(self, selected: str | None = None) -> bytes | None:
         state = self.connection.state
