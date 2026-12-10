@@ -83,7 +83,6 @@
         },
         "log_files": {
             "title": "Log Dateien",
-            "description": "${page_entries}",
             "footer": "Seite ${pages}"
         },
         "timelapse_files": {
@@ -589,7 +588,8 @@
         "loglist_download_log": {
             "label": "Wähle eine Datei...",
             "option_label": "${data.path}",
-            "option_description": "Klicken zum Downloaden"
+            "option_description": "Klicken zum Downloaden",
+            "button": "Herunterladen"
         },
         "timelapse_download": {
             "button": "Ansehen",

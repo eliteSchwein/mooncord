@@ -207,6 +207,23 @@ def test_gcode_pages_are_sections_with_thumbnails_and_page_state(sections):
     asyncio.run(scenario())
 
 
+def test_log_pages_show_size_and_age_with_download_buttons(sections):
+    async def scenario():
+        router, service, _ = make(sections)
+        service.cache.files["log_files"] = [
+            {"path": f"log{index}.log", "size": 1536 * (index + 1), "modified": 1_700_000_000 - index}
+            for index in range(7)
+        ]
+        first = await router.pages.page("log_files")
+        text = all_texts(first.view)
+        assert "**log0.log**\n-# 1.5 KB · <t:1700000000:R>" in text and page_counter(first.view) == "Page 1/2"
+        ids = set(custom_ids(first.view.to_components()))
+        assert "mooncord:select:loglist_download_log|log0.log" in ids
+        assert "mooncord:select:loglist_download_log" not in ids  # buttons instead of the select menu
+
+    asyncio.run(scenario())
+
+
 def test_file_card_buttons_read_the_author_line(sections):
     async def scenario():
         router, service, connection = make(sections)

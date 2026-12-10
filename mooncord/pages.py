@@ -33,6 +33,25 @@ def entry_state(page_id: str, index: int, item: dict) -> str:
     return value if 0 < len(value) <= 55 else f"@{page_id}:{index}"
 
 
+def file_size(size: object) -> str:
+    if not isinstance(size, (int, float)) or isinstance(size, bool):
+        return ""
+    for unit, factor in (("GB", 1024**3), ("MB", 1024**2), ("KB", 1024)):
+        if size >= factor:
+            return f"{size / factor:.1f} {unit}"
+    return f"{int(size)} B"
+
+
+def file_entry(item: dict) -> Entry:
+    """A file without a thumbnail: its name, then its size and when it last changed (`entry_details: true`)."""
+    parts = [file_size(item.get("size"))]
+    modified = item.get("modified")
+    if isinstance(modified, (int, float)) and modified > 0:
+        parts.append(f"<t:{int(modified)}:R>")
+    details = " · ".join(part for part in parts if part)
+    return Entry(f"**{discord.utils.escape_markdown(str(item.get('path', '')))}**" + (f"\n-# {details}" if details else ""))
+
+
 def parse_page_state(state: str) -> tuple[str, int] | None:
     page_id, _, page = state.rpartition(":")
     if not page_id or not page.isdecimal():
@@ -96,6 +115,9 @@ class Pages:
         options: dict = {"selects": {name: raw for name in get_list(config, "select_menus")}, "state": state}
         if get_bool(config, "entry_thumbnails"):
             options["entries"] = await self.graph_entries(page_id, raw)
+            options["description"] = ""
+        elif get_bool(config, "entry_details"):
+            options["entries"] = [file_entry(item) for item in raw if isinstance(item, dict)]
             options["description"] = ""
         if get_bool(config, "entry_buttons"):
             entries = options.get("entries") or [Entry(label) for label in labels]
