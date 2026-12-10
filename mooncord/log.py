@@ -30,16 +30,20 @@ COLORS = {
     logging.CRITICAL: "\x1b[31m",
 }
 LEVELS = {SUCCESS: "info", NOTICE: "info", logging.WARNING: "warn"}
+LEVEL_WIDTH = len("[error]")
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
+THREAD_TAGS = {"main": "main", "MainThread": "main", "discord": "disc", "moonraker": "moon"}
+
+
 def thread_label(name: str) -> str:
-    """`discord`, `moonraker`, `main`; asyncio's executor threads become `worker`."""
-    if name in {"MainThread", "main"}:
-        return "main"
+    """A four letter tag per thread, so every line lines up: main, disc, moon, work."""
+    if name in THREAD_TAGS:
+        return THREAD_TAGS[name]
     if name.startswith(("asyncio_", "ThreadPoolExecutor")):
-        return "worker"
-    return name
+        return "work"
+    return name[:4].ljust(4)
 
 
 class Formatter(logging.Formatter):
@@ -48,10 +52,11 @@ class Formatter(logging.Formatter):
         self.color = color
 
     def format(self, record: logging.LogRecord) -> str:
-        level = f"[{LEVELS.get(record.levelno, record.levelname.lower())}]"
+        # Fixed widths, so the messages start in the same column on every line.
+        level = f"[{LEVELS.get(record.levelno, record.levelname.lower())}]".ljust(LEVEL_WIDTH)
         stamp = datetime.fromtimestamp(record.created, timezone.utc).isoformat(timespec="milliseconds")
         stamp = f"[{stamp.replace('+00:00', 'Z')}]"
-        stamp = f"{stamp} [{thread_label(record.threadName or '')}]"
+        stamp = f"{stamp} [{thread_label(record.threadName or str())}]"
         message = record.getMessage()
         if record.exc_info:
             message = f"{message}\n{self.formatException(record.exc_info)}"
