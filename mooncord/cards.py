@@ -148,7 +148,8 @@ class CardRenderer:
             description = self.text(config.get("description") or strings.get("description"), context)
         heading = f"## {title}" + (f"\n{description}" if description else "")
         footer = self.text(config.get("footer") or strings.get("footer"), context)
-        if footer and re.fullmatch(r"\d+/\d+", str(context.get("pages", ""))):
+        paginated = bool(re.fullmatch(r"\d+/\d+", str(context.get("pages", ""))))
+        if footer and paginated:
             # Paginated: the page counter goes to the top right, where a thumbnail would be.
             container.add_item(ui.Section(ui.TextDisplay(heading[:TEXT_LIMIT]), accessory=ui.Button(
                 custom_id="mooncord:page_counter", label=footer[:80], disabled=True,
@@ -201,7 +202,8 @@ class CardRenderer:
         if buttons:
             components = self.components(config, context, selects or {}, select_defaults or {}, state)
             if components:
-                container.add_item(ui.Separator(visible=False, spacing=discord.SeparatorSpacing.small))
+                # A divider above the page buttons; other cards just leave a gap.
+                container.add_item(ui.Separator(visible=paginated, spacing=discord.SeparatorSpacing.small))
                 for row in components:
                     container.add_item(row)
 

@@ -597,7 +597,7 @@
             "option_description": "Klicken zum Downloaden"
         },
         "timelapse_download": {
-            "button": "Herunterladen",
+            "button": "Ansehen",
             "label": "Wähle eine Datei...",
             "option_label": "${data.path}",
             "option_description": "Klicken zum Downloaden"

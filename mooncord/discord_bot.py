@@ -29,6 +29,7 @@ from .slash import CommandText, LocaleTranslator
 from .status import StatusService
 from .systeminfo import SystemInfo
 from .threads import LoopThread
+from .timelapse import stop_media_thread
 
 INVITE_PERMISSIONS = 3422944320
 
@@ -374,4 +375,5 @@ def run_bot(
     finally:
         moonraker_thread.stop()
         discord_thread.stop()
+        stop_media_thread()
         logger.info("MoonCord stopped")

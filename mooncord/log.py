@@ -34,11 +34,11 @@ LEVEL_WIDTH = len("[error]")
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
-THREAD_TAGS = {"main": "main", "MainThread": "main", "discord": "disc", "moonraker": "moon"}
+THREAD_TAGS = {"main": "main", "MainThread": "main", "discord": "disc", "moonraker": "moon", "media": "medi"}
 
 
 def thread_label(name: str) -> str:
-    """A four letter tag per thread, so every line lines up: main, disc, moon, work."""
+    """A four letter tag per thread, so every line lines up: main, disc, moon, medi, work."""
     if name in THREAD_TAGS:
         return THREAD_TAGS[name]
     if name.startswith(("asyncio_", "ThreadPoolExecutor")):

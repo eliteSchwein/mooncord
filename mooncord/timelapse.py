@@ -1,14 +1,19 @@
-"""Download a timelapse and shrink it with ffmpeg when it exceeds the Discord upload limit (TimelapseHelper)."""
+"""Download a timelapse and shrink it with ffmpeg when it exceeds the Discord upload limit (TimelapseHelper).
+
+The work runs in its own `media` thread, so a long conversion never holds up the Discord bot.
+"""
 
 import asyncio
 import logging
 from pathlib import Path
 import shlex
 import tempfile
+import threading
 from urllib.parse import quote
 
 from .config import get_list, section
 from .connection import MoonrakerConnection
+from .threads import LoopThread
 
 logger = logging.getLogger(__name__)
 
@@ -19,9 +24,37 @@ class TimelapseError(Exception):
     pass
 
 
+_media: LoopThread | None = None
+_media_lock = threading.Lock()
+
+
+def media_thread() -> LoopThread:
+    """The `media` thread, started on first use."""
+    global _media
+    with _media_lock:
+        if _media is None or not _media.alive:
+            _media = LoopThread("media").start()
+        return _media
+
+
+def stop_media_thread() -> None:
+    global _media
+    with _media_lock:
+        if _media is not None:
+            _media.stop()
+            _media = None
+
+
 async def fetch_timelapse(
     connection: MoonrakerConnection, sections: dict, filename: str, upload_limit: int, printing: bool,
 ) -> bytes:
+    return await media_thread().run(_fetch(connection, sections, filename, upload_limit, printing))
+
+
+async def _fetch(
+    connection: MoonrakerConnection, sections: dict, filename: str, upload_limit: int, printing: bool,
+) -> bytes:
+    logger.info("Download timelapse %s...", filename)
     data = await asyncio.to_thread(
         connection.client.download, f"/server/files/timelapse/{quote(filename, safe='/')}", DOWNLOAD_LIMIT
     )

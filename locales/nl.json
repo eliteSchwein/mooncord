@@ -602,7 +602,7 @@
             "option_description": "Click for Download"
         },
         "timelapse_download": {
-            "button": "Downloaden",
+            "button": "Bekijken",
             "label": "Selecteer een bestand...",
             "option_label": "${data.path}",
             "option_description": "Klik om te downloaden"

@@ -573,24 +573,29 @@ class ComponentRouter:
         await interaction.edit_original_response(view=card.view, attachments=card.discord_files())
 
     async def _timelapse(self, interaction: discord.Interaction, filename: str) -> None:
-        await interaction.response.send_message(self.answer(
-            "messages.answers.timelapse_render", interaction.user, "…", timelapsefile=filename))
+        """Render the timelapse and post it as a Components v2 card, so "to list" can turn it back into the list."""
+        await interaction.response.send_message(view=text_view(self.answer(
+            "messages.answers.timelapse_render", interaction.user, "…", timelapsefile=filename)))
         printing = self.status.current_status == "printing"
         try:
             data = await fetch_timelapse(
                 self.status.connection, self.sections, filename, self.status.upload_limit, printing)
         except (MoonrakerError, TimelapseError) as error:
-            await interaction.edit_original_response(content=discord.utils.escape_markdown(str(error))[:1900])
+            await interaction.edit_original_response(view=text_view(discord.utils.escape_markdown(str(error))[:1900]))
             return
         text = self.answer("messages.answers.timelapse_download", interaction.user, filename, timelapsefile=filename)
-        back = self.status.renderer.button("to_timelapselist")
-        view = ui.View(timeout=None)
-        if back is not None:
-            view.add_item(back)
-        await interaction.edit_original_response(
-            content=text[:2000], view=view,
-            attachments=[discord.File(BytesIO(data), filename=PurePosixPath(filename).name)],
+        # attachment:// URLs break on spaces and other special characters.
+        name = re.sub(r"[^A-Za-z0-9._-]+", "_", PurePosixPath(filename).name)
+        container = ui.Container(
+            ui.TextDisplay(text[:4000]),
+            ui.MediaGallery(discord.MediaGalleryItem(media=f"attachment://{name}")),
         )
+        back = self.status.renderer.button("to_timelapselist")
+        if back is not None:
+            container.add_item(ui.ActionRow(back))
+        view = ui.LayoutView(timeout=None)
+        view.add_item(container)
+        await interaction.edit_original_response(view=view, attachments=[discord.File(BytesIO(data), filename=name)])
 
     # -- modals --------------------------------------------------------------
 

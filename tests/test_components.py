@@ -322,3 +322,25 @@ def test_temperature_card_has_a_button_per_heater(sections):
         assert "mooncord:button:to_temps" in custom_ids(single.to_components())
 
     asyncio.run(scenario())
+
+
+def test_timelapse_is_a_components_v2_card_that_returns_to_the_list(sections, monkeypatch):
+    async def fake_fetch(*args, **kwargs):
+        return b"video"
+
+    monkeypatch.setattr("mooncord.components.fetch_timelapse", fake_fetch)
+
+    async def scenario():
+        router, service, _ = make(sections)
+        await service.cache.refresh()
+        watch = Interaction("mooncord:select:timelapse_download|my print.mp4")
+        await router.dispatch(watch)
+        _, args, kwargs = watch.response.calls[0]
+        assert not args and isinstance(kwargs["view"], discord.ui.LayoutView)  # no plain content
+        final = watch.edits[-1]
+        assert "content" not in final and isinstance(final["view"], discord.ui.LayoutView)
+        assert final["attachments"][0].filename == "my_print.mp4"
+        payload = str(final["view"].to_components())
+        assert "attachment://my_print.mp4" in payload and "mooncord:button:to_timelapselist" in payload
+
+    asyncio.run(scenario())

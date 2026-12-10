@@ -589,7 +589,7 @@
             "option_description": "Click for Download"
         },
         "timelapse_download": {
-            "button": "Download",
+            "button": "Watch",
             "label": "Select a File",
             "option_label": "${data.path}",
             "option_description": "Click for Download"

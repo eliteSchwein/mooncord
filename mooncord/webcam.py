@@ -92,9 +92,14 @@ class Webcams:
                 async with session.get(url) as response:
                     if response.status != 200 or not response.content_type.startswith("image"):
                         raise ValueError(f"the webcam returned HTTP {response.status} ({response.content_type})")
-                    data = await response.content.read(SNAPSHOT_LIMIT + 1)
-                    if len(data) > SNAPSHOT_LIMIT:
-                        raise ValueError("the snapshot is too large")
+                    # read(n) returns as soon as *some* data arrived; collect until the end.
+                    chunks, size = [], 0
+                    async for chunk in response.content.iter_chunked(65536):
+                        size += len(chunk)
+                        if size > SNAPSHOT_LIMIT:
+                            raise ValueError("the snapshot is too large")
+                        chunks.append(chunk)
+                    data = b"".join(chunks)
         except (ClientError, OSError, asyncio.TimeoutError, ValueError) as error:
             logger.warning("Could not capture webcam %s: %s", webcam.get("name"), error)
             return None
