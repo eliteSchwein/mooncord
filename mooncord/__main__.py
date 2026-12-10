@@ -36,7 +36,7 @@ def main(argv: list[str] | None = None) -> int:
                 raise ValueError("[connection] bot_token is required to run the Discord bot")
             from .discord_bot import run_bot
 
-            asyncio.run(run_bot(config.bot_token, client, config.sections, setup_user))
+            run_bot(config.bot_token, client, config.sections, setup_user, args.config_dir)
         elif args.command == "watch-status":
             asyncio.run(_print_status(client))
         else:

@@ -1,5 +1,8 @@
 import asyncio
+import concurrent.futures
 import logging
+import platform
+import threading
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
@@ -7,16 +10,17 @@ from aiohttp import ClientError
 import discord
 from discord import app_commands
 
+from . import __version__
 from .autocomplete import Suggestions
 from .cards import CardRenderer, load_theme
 from .commands import Commands
 from .components import ComponentRouter, submitted_values
 from .config import get_bool, get_float, section
-from .connection import MoonrakerConnection
+from .connection import CONNECTED, SUBSCRIBED, MoonrakerConnection
 from .console import Console
 from .database import MooncordDatabase, ids
 from .locale import Locale
-from .log import file_formatter, notice, setup_console
+from .log import file_formatter, notice, setup_console, success
 from .moonraker import MoonrakerClient, MoonrakerError
 from .notifier import Notifier
 from .pages import Pages
@@ -24,6 +28,7 @@ from .permissions import Permissions
 from .slash import CommandText, LocaleTranslator
 from .status import StatusService
 from .systeminfo import SystemInfo
+from .threads import LoopThread
 
 INVITE_PERMISSIONS = 3422944320
 
@@ -64,6 +69,7 @@ def log_interaction(interaction: discord.Interaction) -> None:
 class StatusBot(discord.Client):
     def __init__(
         self, token: str, moonraker: MoonrakerClient, sections: dict, setup_user: str | None = None,
+        moonraker_thread: LoopThread | None = None,
     ) -> None:
         intents = discord.Intents(
             guilds=True, guild_messages=True, dm_messages=True, guild_reactions=True, dm_reactions=True,
@@ -78,9 +84,14 @@ class StatusBot(discord.Client):
         self.locale = Locale(sections)
         self.commands = Commands(moonraker, self.database, self.permissions, self.locale)
         connection_config = section(sections, "connection")
+        self.moonraker_thread = moonraker_thread
         self.connection = MoonrakerConnection(
-            moonraker, retry_interval=get_float(connection_config, "moonraker_retry_interval", 2) * 5
+            moonraker, retry_interval=get_float(connection_config, "moonraker_retry_interval", 2) * 5,
+            thread=moonraker_thread,
         )
+        self._moonraker_run: concurrent.futures.Future | None = None
+        self._discord_ready = False
+        self._announced = False
         self.commands.connection = self.connection
         self.notifier = Notifier(self, self.database, sections)
         renderer = CardRenderer(sections, self.locale, load_theme(section(sections, "message").get("asset", "acryl")))
@@ -100,6 +111,7 @@ class StatusBot(discord.Client):
         self.commands.router = self.router
         self.commands.system_pages = self.system_info
         self.connection.add_listener(self.status_service.handle)
+        self.connection.add_listener(self._moonraker_event)
         self._background: set[asyncio.Task] = set()
 
         self.tree = app_commands.CommandTree(self)
@@ -115,15 +127,38 @@ class StatusBot(discord.Client):
         ))
 
     async def setup_hook(self) -> None:
+        logger.info("Retrieve the database...")
         try:
             await self.database.load()
+            permissions = self.database.data.get("permissions", {})
+            success(logger, "Database loaded (%d controllers, %d guilds)",
+                    len(ids(permissions.get("controllers"))), len(self.database.data.get("guilds") or {}))
         except MoonrakerError as error:
             logger.warning("Could not load Mooncord settings: %s", error)
         await self.register_commands()
-        for coroutine in (self.connection.run(), self.status_service.run_scheduler()):
-            task = asyncio.create_task(coroutine)
-            self._background.add(task)
-            task.add_done_callback(self._background_done)
+        if self.moonraker_thread is not None:
+            # Events are handled here, the socket runs in its own thread.
+            self._keep(self.connection.start_dispatcher())
+            self._moonraker_run = self.moonraker_thread.submit(self.connection.run())
+        else:
+            self._keep(asyncio.create_task(self.connection.run()))
+        logger.info("Register the scheduler...")
+        self._keep(asyncio.create_task(self.status_service.run_scheduler(), name="scheduler"))
+        logger.info("Connect to Discord...")
+
+    def _keep(self, task: asyncio.Task) -> None:
+        self._background.add(task)
+        task.add_done_callback(self._background_done)
+
+    async def _moonraker_event(self, method: str, _params: list) -> None:
+        if method in {CONNECTED, SUBSCRIBED}:
+            self._announce_ready()
+
+    def _announce_ready(self) -> None:
+        if self._announced or not self._discord_ready or not self.connection.connected.is_set():
+            return
+        self._announced = True
+        success(logger, "MoonCord is ready")
 
     async def register_commands(self) -> None:
         """Register the commands globally, replacing stale ones (DiscordCommandGenerator).
@@ -139,7 +174,8 @@ class StatusBot(discord.Client):
         except discord.HTTPException as error:
             logger.error("An error occurred while registering the commands: %s", error)
             return
-        logger.info("Registered the commands: %s", ", ".join(sorted(command["name"] for command in registered)))
+        success(logger, "Registered %d commands: %s", len(registered),
+                ", ".join(sorted(command["name"] for command in registered)))
 
     def _background_done(self, task: asyncio.Task) -> None:
         self._background.discard(task)
@@ -147,7 +183,9 @@ class StatusBot(discord.Client):
             logger.error("Background task stopped", exc_info=task.exception())
 
     async def close(self) -> None:
-        for task in self._background:
+        if self._moonraker_run is not None:
+            self._moonraker_run.cancel()  # stops the socket in the moonraker thread
+        for task in list(self._background):
             task.cancel()
         await super().close()
 
@@ -172,8 +210,16 @@ class StatusBot(discord.Client):
                 await self.database.change(change)
             except MoonrakerError as error:
                 logger.warning("Could not store the invite URL: %s", error)
-        logger.info("Discord bot ready as %s", self.user)
-        logger.info("Invite: %s", self.invite_url)
+        if self._discord_ready:
+            success(logger, "Reconnected to Discord")
+            return
+        self._discord_ready = True
+        success(logger, "Discord bot connected")
+        success(logger, "Name: %s", self.user)
+        success(logger, "Invite: %s", self.invite_url)
+        success(logger, "Servers: %s", ", ".join(guild.name for guild in self.guilds) or "none yet")
+        success(logger, "Discord client is ready")
+        self._announce_ready()
         if self.setup_user:
             logger.warning("Setup mode: please invite the bot on a server: %s", self.invite_url)
             logger.warning("After inviting the bot, send it a direct message as %s to complete the setup.", self.setup_user)
@@ -279,16 +325,53 @@ def configure_logging(sections: dict) -> None:
     logger.info("Logging to %s", directory / "mooncord.log")
 
 
-async def run_bot(
+def run_bot(
     token: str, moonraker: MoonrakerClient, sections: dict, setup_user: str | None = None,
+    config_dir: Path | None = None,
 ) -> None:
+    """Run the bot: Discord and the Moonraker WebSocket each get their own thread and event loop."""
+    threading.current_thread().name = "main"
     configure_logging(sections)
+    success(logger, "Starting MoonCord %s...", __version__)
+    logger.info("Python %s, discord.py %s, %s", platform.python_version(), discord.__version__, platform.platform())
+    if config_dir is not None:
+        logger.info("Config: %s", Path(config_dir).expanduser().resolve() / "mooncord.cfg")
+    language = section(sections, "language")
+    logger.info("Moonraker: %s", moonraker.config.url)
+    logger.info("Language: messages %s, commands %s; icon set %s", language.get("messages") or "en",
+                language.get("commands") or "en", section(sections, "message").get("asset") or "acryl")
     if setup_user:
-        logger.warning("Setup mode is active")
-    try:
-        async with StatusBot(token, moonraker, sections, setup_user) as bot:
+        notice(logger, "Setup mode is active for %s", setup_user)
+
+    logger.info("Start the moonraker and discord threads...")
+    moonraker_thread = LoopThread("moonraker").start()
+    discord_thread = LoopThread("discord").start()
+    bot = StatusBot(token, moonraker, sections, setup_user, moonraker_thread)
+
+    async def run() -> None:
+        async with bot:
             await bot.start(token)
+
+    future = discord_thread.submit(run())
+    try:
+        while True:
+            try:
+                future.result(timeout=0.5)
+                break
+            except concurrent.futures.TimeoutError:
+                continue
+    except KeyboardInterrupt:
+        logger.info("Shutting down...")
+        try:
+            discord_thread.submit(bot.close()).result(10)
+        except (concurrent.futures.TimeoutError, RuntimeError):
+            pass
+        raise
     except discord.LoginFailure:
         raise ValueError("Discord rejected [connection] bot_token") from None
     except (discord.DiscordException, ClientError, asyncio.TimeoutError):
         raise ValueError("Could not connect to Discord") from None
+    finally:
+        moonraker_thread.stop()
+        discord_thread.stop()
+        logger.info("MoonCord stopped")

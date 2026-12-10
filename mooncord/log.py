@@ -1,7 +1,7 @@
 """Console and file logging in the style of the TS LoggerHelper.
 
-Lines look like `[info] [2026-12-10T12:00:00.000Z] message`: level and
-timestamp in grey, the message coloured by level. The log file gets the
+Lines look like `[info] [2026-12-10T12:00:00.000Z] [discord] message`:
+level, timestamp and thread in grey, the message coloured by level. The log file gets the
 same lines without colours.
 """
 
@@ -33,6 +33,15 @@ LEVELS = {SUCCESS: "info", NOTICE: "info", logging.WARNING: "warn"}
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
+def thread_label(name: str) -> str:
+    """`discord`, `moonraker`, `main`; asyncio's executor threads become `worker`."""
+    if name in {"MainThread", "main"}:
+        return "main"
+    if name.startswith(("asyncio_", "ThreadPoolExecutor")):
+        return "worker"
+    return name
+
+
 class Formatter(logging.Formatter):
     def __init__(self, color: bool) -> None:
         super().__init__()
@@ -42,6 +51,7 @@ class Formatter(logging.Formatter):
         level = f"[{LEVELS.get(record.levelno, record.levelname.lower())}]"
         stamp = datetime.fromtimestamp(record.created, timezone.utc).isoformat(timespec="milliseconds")
         stamp = f"[{stamp.replace('+00:00', 'Z')}]"
+        stamp = f"{stamp} [{thread_label(record.threadName or '')}]"
         message = record.getMessage()
         if record.exc_info:
             message = f"{message}\n{self.formatException(record.exc_info)}"
@@ -69,6 +79,7 @@ def setup_console(level: int = logging.INFO) -> None:
     root.addHandler(handler)
     root.setLevel(level)
     logging.getLogger("discord").setLevel(logging.WARNING)  # discord.py's gateway chatter
+    logging.getLogger("discord.client").setLevel(logging.ERROR)  # "PyNaCl is not installed": no voice needed
 
 
 def file_formatter() -> logging.Formatter:

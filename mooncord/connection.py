@@ -3,6 +3,10 @@
 The reader task only resolves pending requests and merges printer state; every
 notification is queued and handled by a separate dispatcher task, so listeners
 can issue their own requests without blocking the socket.
+
+With `thread` set, the socket and its state live in that thread's event loop,
+the dispatcher runs in the loop that called `start_dispatcher` (the Discord
+bot's), and `call` and `reconnect` work from either loop.
 """
 
 import asyncio
@@ -14,7 +18,9 @@ import logging
 from aiohttp import ClientError, ClientSession, ClientTimeout, ClientWebSocketResponse, WSMsgType
 
 from . import __version__
+from .log import success
 from .moonraker import MoonrakerClient, MoonrakerError
+from .threads import LoopThread
 
 logger = logging.getLogger(__name__)
 
@@ -41,8 +47,13 @@ def _clear_state(status: dict) -> dict:
 
 
 class MoonrakerConnection:
-    def __init__(self, client: MoonrakerClient, retry_interval: float = 10) -> None:
+    def __init__(self, client: MoonrakerClient, retry_interval: float = 10, thread: LoopThread | None = None) -> None:
         self.client = client
+        self.thread = thread
+        self._dispatch_loop: asyncio.AbstractEventLoop | None = None
+        self._dispatcher: asyncio.Task | None = None
+        self._attempt = 0
+        self._was_connected = False
         self.retry_interval = max(1.0, retry_interval)
         self.state: dict = {}
         self.server_info: dict = {}
@@ -72,18 +83,29 @@ class MoonrakerConnection:
 
     def reconnect(self) -> None:
         """Drop the current socket; the run loop reconnects immediately."""
+        if self.thread is not None and not self.thread.owns_current_loop():
+            self.thread.call_soon(self.reconnect)
+            return
+        logger.info("Reconnecting to Moonraker...")
         self._reconnect.set()
         if self._socket is not None and not self._socket.closed:
             self._spawn(self._socket.close())
 
+    def start_dispatcher(self) -> asyncio.Task:
+        """Handle events in the running loop; call before `run` so no event is missed."""
+        self._dispatch_loop = asyncio.get_running_loop()
+        self._dispatcher = asyncio.create_task(self._dispatch(), name="moonraker-events")
+        return self._dispatcher
+
     async def run(self) -> None:
-        dispatcher = asyncio.create_task(self._dispatch())
+        dispatcher = self._dispatcher if self._dispatcher is not None else self.start_dispatcher()
         try:
             while True:
                 try:
                     await self._session()
                 except (ClientError, OSError, asyncio.TimeoutError, MoonrakerError, ValueError) as error:
                     logger.warning("Moonraker connection failed: %s", error)
+                    logger.info("Retry in %gs...", self.retry_interval)
                 was_connected = self.connected.is_set()
                 self.connected.clear()
                 self.subscribed = False
@@ -99,7 +121,8 @@ class MoonrakerConnection:
                 except asyncio.TimeoutError:
                     pass
         finally:
-            dispatcher.cancel()
+            if dispatcher.get_loop() is asyncio.get_running_loop():
+                dispatcher.cancel()
             for task in self._tasks:
                 task.cancel()
 
@@ -108,6 +131,13 @@ class MoonrakerConnection:
         on_result: Callable[[object], None] | None = None,
     ) -> object:
         """Send a request; on_result runs in the reader, before any later message is processed."""
+        if self.thread is not None and not self.thread.owns_current_loop():
+            return await self.thread.run(self._call(method, params, timeout, on_result))
+        return await self._call(method, params, timeout, on_result)
+
+    async def _call(
+        self, method: str, params: dict | None, timeout: float, on_result: Callable[[object], None] | None,
+    ) -> object:
         socket = self._socket
         if socket is None or socket.closed:
             raise MoonrakerError("Moonraker is not connected")
@@ -137,7 +167,12 @@ class MoonrakerConnection:
             if not isinstance(token, str) or not token:
                 raise MoonrakerError("Moonraker returned an invalid WebSocket token")
             params["token"] = token
-        logger.info("Connecting to Moonraker...")
+        self._attempt += 1
+        if self._attempt == 1 and not self._was_connected:
+            logger.info("Connecting to Moonraker at %s...", self.client.config.websocket_url)
+        else:
+            attempt = self._attempt if self._was_connected else self._attempt - 1
+            logger.info("Reconnect attempt %d to Moonraker...", attempt)
         async with ClientSession(timeout=ClientTimeout(total=None, connect=10)) as session:
             async with session.ws_connect(
                 self.client.config.websocket_url, params=params, heartbeat=30, max_msg_size=0
@@ -203,14 +238,20 @@ class MoonrakerConnection:
             })
         except MoonrakerError as error:
             logger.debug("Moonraker refused the client identification: %s", error)
+        logger.info("Send initial commands...")
         await self.refresh_server_info()
         self.connected.set()
         self.ready_since = time.time()
-        logger.info("Connected to Moonraker (Klipper %s)", self.klippy_state)
+        success(logger, "%s to Moonraker", "Reconnected" if self._was_connected else "Connected")
+        self._was_connected = True
+        self._attempt = 0
+        logger.info("Moonraker %s, Klipper %s, API %s", self.server_info.get("moonraker_version", "?"),
+                    self.klippy_state, ".".join(map(str, self.server_info.get("api_version") or [])) or "?")
         self._spawn(self._load_updates())
         if self.klippy_state == "ready":
             await self.subscribe()
         else:
+            logger.warning("Klipper is %s, waiting for it to be ready...", self.klippy_state)
             self._spawn(self._poll_klippy())
         self._emit(CONNECTED, [])
 
@@ -223,6 +264,7 @@ class MoonrakerConnection:
         printer_info = await self.call("printer.info")
         if isinstance(printer_info, dict):
             self.printer_info = printer_info
+        logger.info("Retrieve subscribable Moonraker objects...")
         listed = await self.call("printer.objects.list")
         names = listed.get("objects", []) if isinstance(listed, dict) else []
         objects: dict[str, list[str] | None] = {
@@ -239,8 +281,9 @@ class MoonrakerConnection:
             self.subscribed = True
             self._emit(SUBSCRIBED, [])
 
+        logger.info("Subscribe to %d Moonraker objects...", len(objects))
         await self.call("printer.objects.subscribe", {"objects": objects}, on_result=apply)
-        logger.info("Subscribed to %d printer objects", len(self.state))
+        success(logger, "Moonraker client is ready (%d printer objects)", len(self.state))
 
     async def _load_updates(self) -> None:
         try:
@@ -298,7 +341,11 @@ class MoonrakerConnection:
             if method == "notify_klippy_ready":
                 # Listeners see readiness once the new subscription is in place (SUBSCRIBED).
                 return
-        self._events.put_nowait((method, params))
+        loop = self._dispatch_loop
+        if loop is not None and not loop.is_closed() and self.thread is not None and self.thread.owns_current_loop():
+            loop.call_soon_threadsafe(self._events.put_nowait, (method, params))
+        else:
+            self._events.put_nowait((method, params))
 
     async def _dispatch(self) -> None:
         while True:
