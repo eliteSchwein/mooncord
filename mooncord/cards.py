@@ -132,6 +132,10 @@ def _colour(value: str) -> discord.Colour | None:
     return None
 
 
+def _is_select(row: ui.ActionRow) -> bool:
+    return any(isinstance(item, ui.Select) for item in row.children)
+
+
 class CardRenderer:
     def __init__(self, sections: dict, locale: Locale, theme: dict) -> None:
         self.sections = sections
@@ -254,7 +258,10 @@ class CardRenderer:
                 # (none on the sensor card, which needs every component it can get).
                 if not sensor_select:
                     container.add_item(ui.Separator(visible=paginated, spacing=discord.SeparatorSpacing.small))
-                for row in components:
+                for index, row in enumerate(components):
+                    # A thin divider between the action buttons and the select menu below them.
+                    if index and _is_select(row) and not _is_select(components[index - 1]):
+                        container.add_item(ui.Separator(spacing=discord.SeparatorSpacing.small))
                     container.add_item(row)
 
         if dividers and component_count(container.to_component_dict()) > COMPONENT_LIMIT:

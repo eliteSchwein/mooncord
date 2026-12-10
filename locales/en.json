@@ -58,34 +58,11 @@
             "description": "${page_entries}",
             "footer": "Page ${pages}"
         },
-        "systeminfo_cpu": {
-            "title": "CPU Information"
-        },
-        "systeminfo_memory": {
-            "title": "Memory Information"
-        },
         "systeminfo_system": {
-            "title": "System Information"
+            "title": "System"
         },
         "systeminfo_power_devices": {
             "title": "Power Devices"
-        },
-        "systeminfo_discord": {
-            "title": "Discord Client Information"
-        },
-        "systeminfo_moonraker_client": {
-            "title": "Moonraker Client Information"
-        },
-        "systeminfo_moonraker": {
-            "title": "Moonraker Information",
-            "description": "**Warnings ⚠:** \n ```\n${server_info.warnings}```"
-        },
-        "systeminfo_klipper": {
-            "title": "Klipper Information",
-            "description": "**Warnings ⚠:** \n ```\n${state.configfile.warnings}```"
-        },
-        "systeminfo_mcu": {
-            "title": "${mcu_name} Information"
         },
         "systeminfo_update": {
             "title": "System Updates"
@@ -287,7 +264,24 @@
             "client_id": "Client ID",
             "event_count": "Events",
             "ready_since": "Ready Since",
-            "active_connections": "Active Connections"
+            "active_connections": "Active Connections",
+            "cpu": "CPU",
+            "ram": "RAM",
+            "storage": "Storage",
+            "kernel": "Kernel",
+            "uptime": "Uptime",
+            "websockets": "WebSockets",
+            "warnings": "Warnings",
+            "no_power_devices": "No power devices are configured.",
+            "retransmits": "Retransmits",
+            "invalid_bytes": "Invalid Bytes",
+            "coil_temp": "Coil"
+        },
+        "systeminfo_services": {
+            "title": "Services"
+        },
+        "systeminfo_mcu": {
+            "title": "${mcu_name}"
         }
     },
     "messages": {
@@ -601,32 +595,12 @@
             "option_description": "Click for more Details",
             "options": [
                 {
-                    "label": "CPU",
-                    "value": "cpu"
-                },
-                {
-                    "label": "Memory",
-                    "value": "memory"
-                },
-                {
                     "label": "System",
                     "value": "system"
                 },
                 {
-                    "label": "Moonraker",
-                    "value": "moonraker"
-                },
-                {
-                    "label": "Klipper",
-                    "value": "klipper"
-                },
-                {
-                    "label": "Discord Client",
-                    "value": "discord"
-                },
-                {
-                    "label": "Moonraker Client",
-                    "value": "moonraker_client"
+                    "label": "Services",
+                    "value": "services"
                 },
                 {
                     "label": "Power Devices",
@@ -851,32 +825,12 @@
                     "description": "Select a Component.",
                     "choices": [
                         {
-                            "name": "CPU",
-                            "value": "cpu"
-                        },
-                        {
-                            "name": "Memory",
-                            "value": "memory"
-                        },
-                        {
                             "name": "System",
                             "value": "system"
                         },
                         {
-                            "name": "Moonraker",
-                            "value": "moonraker"
-                        },
-                        {
-                            "name": "Klipper",
-                            "value": "klipper"
-                        },
-                        {
-                            "name": "Discord Client",
-                            "value": "discord"
-                        },
-                        {
-                            "name": "Moonraker Client",
-                            "value": "moonraker_client"
+                            "name": "Services",
+                            "value": "services"
                         },
                         {
                             "name": "Power Devices",

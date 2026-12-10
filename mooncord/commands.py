@@ -263,7 +263,7 @@ class Commands:
     async def system_info(self, interaction: discord.Interaction, component: str | None = None) -> None:
         if self.system_pages is None:
             raise MoonrakerError("Moonraker is not connected")
-        await self.show(interaction, await self.system_pages.card(component or "cpu"))
+        await self.show(interaction, await self.system_pages.card(component or "system"))
 
     @requires("temp")
     async def temp(self, interaction: discord.Interaction) -> None:

@@ -230,3 +230,34 @@ def exclude_map(
             draw.text(center, name[:30], font=font, fill=(255, 255, 255, 255), anchor="mm",
                       stroke_width=3, stroke_fill=(0, 0, 0, 255))
     return _png(image)
+
+
+RING_TRACK = (128, 128, 128, 70)
+
+
+@_logged(lambda rings, *args, **kwargs: f"usage ring chart ({len(rings)} rings)")
+def ring_chart(rings: list[tuple[float | None, str]]) -> bytes | None:
+    """Concentric usage rings like moondash's resources card: one ring per value, outermost first.
+
+    Each ring is a grey track with the used fraction drawn clockwise from the top.
+    """
+    if not rings:
+        return None
+    size, scale = 144, 4
+    image = Image.new("RGBA", (size * scale, size * scale), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    count = len(rings)
+    width = 10 if count <= 3 else max(5, int(30 / count))
+    gap = width * 1.5
+    centre = size / 2
+    for index, (fraction, colour) in enumerate(rings):
+        outer = centre - 2 - index * gap  # Pillow draws the stroke inwards from the box edge
+        if outer - width <= 4:
+            break
+        box = [(centre - outer) * scale, (centre - outer) * scale, (centre + outer) * scale, (centre + outer) * scale]
+        draw.arc(box, 0, 360, fill=RING_TRACK, width=width * scale)
+        if fraction is not None and fraction > 0:
+            sweep = 360 * min(1.0, fraction)
+            draw.arc(box, -90, -90 + sweep, fill=rgba(colour), width=width * scale)
+    image = image.resize((size * 2, size * 2), Image.LANCZOS)
+    return _png(image)

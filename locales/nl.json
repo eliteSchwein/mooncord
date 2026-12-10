@@ -58,34 +58,11 @@
             "description": "${page_entries}",
             "footer": "Pagina ${pages}"
         },
-        "systeminfo_cpu": {
-            "title": "Processorinformatie"
-        },
-        "systeminfo_memory": {
-            "title": "Geheugeninformatie"
-        },
         "systeminfo_system": {
-            "title": "Systeeminformatie"
+            "title": "Systeem"
         },
         "systeminfo_power_devices": {
             "title": "Stroombronnen"
-        },
-        "systeminfo_discord": {
-            "title": "Discord Client Information"
-        },
-        "systeminfo_moonraker_client": {
-            "title": "Moonraker Client Information"
-        },
-        "systeminfo_moonraker": {
-            "title": "Moonraker Informatie",
-            "description": "**Waarschuwingen ⚠:** \n ```\n${server_info.warnings}```"
-        },
-        "systeminfo_klipper": {
-            "title": "Klipper Informatie",
-            "description": "**Waarschuwingen ⚠:** \n ```\n${state.configfile.warnings}```"
-        },
-        "systeminfo_mcu": {
-            "title": "${mcu_name} informatie"
         },
         "systeminfo_update": {
             "title": "Systeemupdates"
@@ -290,12 +267,29 @@
             "active_connections": "Actieve verbindingen",
             "current": "Huidig",
             "min_temp": "Min temp",
-            "max_temp": "Max temp"
+            "max_temp": "Max temp",
+            "cpu": "CPU",
+            "ram": "RAM",
+            "storage": "Opslag",
+            "kernel": "Kernel",
+            "uptime": "Uptime",
+            "websockets": "WebSockets",
+            "warnings": "Waarschuwingen",
+            "no_power_devices": "Er zijn geen stroombronnen ingesteld.",
+            "retransmits": "Herverzendingen",
+            "invalid_bytes": "Ongeldige bytes",
+            "coil_temp": "Spoel"
         },
         "list_files": {
             "title": "Printbestanden",
             "description": "${page_entries}",
             "footer": "Pagina ${pages}"
+        },
+        "systeminfo_services": {
+            "title": "Diensten"
+        },
+        "systeminfo_mcu": {
+            "title": "${mcu_name}"
         }
     },
     "messages": {
@@ -614,16 +608,16 @@
             "option_description": "Klik voor meer details",
             "options": [
                 {
-                    "label": "Processor",
-                    "value": "cpu"
-                },
-                {
-                    "label": "Geheugen",
-                    "value": "memory"
-                },
-                {
                     "label": "Systeem",
                     "value": "system"
+                },
+                {
+                    "label": "Diensten",
+                    "value": "services"
+                },
+                {
+                    "label": "Stroombronnen",
+                    "value": "power_devices"
                 },
                 {
                     "label": "Updates",
@@ -844,35 +838,15 @@
                     "description": "Select a Component.",
                     "choices": [
                         {
-                            "name": "CPU",
-                            "value": "cpu"
-                        },
-                        {
-                            "name": "Memory",
-                            "value": "memory"
-                        },
-                        {
-                            "name": "System",
+                            "name": "Systeem",
                             "value": "system"
                         },
                         {
-                            "name": "Moonraker",
-                            "value": "moonraker"
+                            "name": "Diensten",
+                            "value": "services"
                         },
                         {
-                            "name": "Klipper",
-                            "value": "klipper"
-                        },
-                        {
-                            "name": "Discord Client",
-                            "value": "discord"
-                        },
-                        {
-                            "name": "Moonraker Client",
-                            "value": "moonraker_client"
-                        },
-                        {
-                            "name": "Power Devices",
+                            "name": "Stroombronnen",
                             "value": "power_devices"
                         },
                         {

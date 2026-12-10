@@ -58,34 +58,11 @@
             "description": "${page_entries}",
             "footer": "Seite ${pages}"
         },
-        "systeminfo_cpu": {
-            "title": "CPU Information"
-        },
-        "systeminfo_memory": {
-            "title": "Speicher Information"
-        },
         "systeminfo_system": {
-            "title": "System Information"
+            "title": "System"
         },
         "systeminfo_power_devices": {
             "title": "Energiegeräte"
-        },
-        "systeminfo_discord": {
-            "title": "Discord Klient Information"
-        },
-        "systeminfo_moonraker_client": {
-            "title": "Moonraker Klient Information"
-        },
-        "systeminfo_moonraker": {
-            "title": "Moonraker Information",
-            "description": "**Warnungen ⚠:** \n ```\n${server_info.warnings}```"
-        },
-        "systeminfo_klipper": {
-            "title": "Klipper Information",
-            "description": "**Warnungen ⚠:** \n ```\n${state.configfile.warnings}```"
-        },
-        "systeminfo_mcu": {
-            "title": "${mcu_name} Information"
         },
         "systeminfo_update": {
             "title": "System Aktualisierungen"
@@ -290,7 +267,24 @@
             "active_connections": "Aktive Verbindungen",
             "current": "Aktuell",
             "min_temp": "Min Temperatur",
-            "max_temp": "Max Temperatur"
+            "max_temp": "Max Temperatur",
+            "cpu": "CPU",
+            "ram": "RAM",
+            "storage": "Speicherplatz",
+            "kernel": "Kernel",
+            "uptime": "Laufzeit",
+            "websockets": "WebSockets",
+            "warnings": "Warnungen",
+            "no_power_devices": "Es sind keine Energiegeräte eingerichtet.",
+            "retransmits": "Neuübertragungen",
+            "invalid_bytes": "Ungültige Bytes",
+            "coil_temp": "Spule"
+        },
+        "systeminfo_services": {
+            "title": "Dienste"
+        },
+        "systeminfo_mcu": {
+            "title": "${mcu_name}"
         }
     },
     "messages": {
@@ -609,35 +603,19 @@
             "option_description": "Klicken für mehr Details",
             "options": [
                 {
-                    "label": "CPU",
-                    "value": "cpu"
-                },
-                {
-                    "label": "Speicher",
-                    "value": "memory"
-                },
-                {
                     "label": "System",
                     "value": "system"
                 },
                 {
-                    "label": "Updates",
-                    "value": "update"
+                    "label": "Dienste",
+                    "value": "services"
                 },
                 {
-                    "label": "Klipper",
-                    "value": "klipper"
+                    "label": "Energiegeräte",
+                    "value": "power_devices"
                 },
                 {
-                    "label": "Discord Klient",
-                    "value": "discord"
-                },
-                {
-                    "label": "Moonraker Klient",
-                    "value": "moonraker_client"
-                },
-                {
-                    "label": "Updates",
+                    "label": "Aktualisierungen",
                     "value": "update"
                 }
             ]
@@ -855,39 +833,19 @@
                     "description": "Wähle eine Komponente.",
                     "choices": [
                         {
-                            "name": "CPU",
-                            "value": "cpu"
-                        },
-                        {
-                            "name": "Memory",
-                            "value": "memory"
-                        },
-                        {
                             "name": "System",
                             "value": "system"
                         },
                         {
-                            "name": "Moonraker",
-                            "value": "moonraker"
+                            "name": "Dienste",
+                            "value": "services"
                         },
                         {
-                            "name": "Klipper",
-                            "value": "klipper"
-                        },
-                        {
-                            "name": "Discord Klient",
-                            "value": "discord"
-                        },
-                        {
-                            "name": "Moonraker Klient",
-                            "value": "moonraker_client"
-                        },
-                        {
-                            "name": "Power Devices",
+                            "name": "Energiegeräte",
                             "value": "power_devices"
                         },
                         {
-                            "name": "Updates",
+                            "name": "Aktualisierungen",
                             "value": "update"
                         }
                     ]
