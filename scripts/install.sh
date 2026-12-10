@@ -183,6 +183,8 @@ generate_config() {
     CONFIG=$(sed "s/MC_TOKEN/$MCTOKEN_ESC/g" <<< $CONFIG)
     CONFIG=$(sed "s/MC_WEB_TOKEN/$MCWEBTOKEN_ESC/g" <<< $CONFIG)
     CONFIG=$(sed "s/MC_SERVICE_NAME/$MCSERVICENAME_ESC/g" <<< $CONFIG)
+    MCLOGPATH_ESC=$(sed "s/\//\\\\\//g" <<< $MCLOGPATH)
+    CONFIG=$(sed "s/MC_LOG_PATH/$MCLOGPATH_ESC/g" <<< $CONFIG)
 
     if [ ! -d "$MCCONFIGPATH/" ];
     then
@@ -194,12 +196,11 @@ generate_config() {
       mkdir "$MCLOGPATH/"
     fi
 
-    if [ ! -d "/tmp/$MCSERVICENAME_ESC/" ];
+    # MoonCord writes mooncord.log there itself and packs each day into mooncord-YYYY-MM-DD.tar.gz;
+    # older installs linked it to a file in /tmp, which would be lost on reboot.
+    if [ -L "$MCLOGPATH/mooncord.log" ];
     then
-      rm -rf "$MCLOGPATH/mooncord.log" > /dev/null
-      mkdir "/tmp/$MCSERVICENAME_ESC/"
-      touch "/tmp/$MCSERVICENAME_ESC/mooncord.log"
-      ln -s "/tmp/$MCSERVICENAME_ESC/mooncord.log" "$MCLOGPATH/mooncord.log"
+      rm "$MCLOGPATH/mooncord.log"
     fi
 
     status_msg "Write Config"

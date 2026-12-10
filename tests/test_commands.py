@@ -61,25 +61,6 @@ def test_print_macros_follow_the_button_config():
     assert "paused" in text and scripts == ["PAUSE"]
 
 
-def test_log_file_rolls_over_each_start(tmp_path):
-    import logging
-    from mooncord.discord_bot import configure_logging
-
-    root = logging.getLogger()
-    before = list(root.handlers)
-    try:
-        for run in ("first", "second"):
-            configure_logging({"logger": {"path": str(tmp_path), "disable_file": "false"}})
-            logging.getLogger("mooncord.test").warning(run)
-            for handler in root.handlers[len(before):]:
-                handler.close()
-                root.removeHandler(handler)
-        assert "second" in (tmp_path / "mooncord.log").read_text()
-        assert "first" in (tmp_path / "mooncord.log.1").read_text()
-    finally:
-        root.handlers = before
-
-
 def test_custom_commands_from_config(caplog):
     commands, _ = make("standby")
     commands.permissions.sections = {

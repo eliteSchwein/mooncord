@@ -1,9 +1,9 @@
 import asyncio
+import atexit
 import concurrent.futures
 import logging
 import platform
 import threading
-from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 from aiohttp import ClientError
@@ -20,7 +20,7 @@ from .connection import CONNECTED, SUBSCRIBED, MoonrakerConnection
 from .console import Console
 from .database import MooncordDatabase, ids
 from .locale import Locale
-from .log import file_formatter, notice, setup_console, success
+from .log import BackgroundLog, DailyFileHandler, default_directory, notice, setup_console, success
 from .moonraker import MoonrakerClient, MoonrakerError
 from .notifier import Notifier
 from .pages import Pages
@@ -305,25 +305,26 @@ class StatusBot(discord.Client):
         await interaction.edit_original_response(view=rendered.view, attachments=rendered.discord_files())
 
 
-def configure_logging(sections: dict) -> None:
-    """Log to the console and, unless `[logger] disable_file` is set, to mooncord.log like the TS version."""
+def configure_logging(sections: dict) -> BackgroundLog | None:
+    """Log to the console and, unless `[logger] disable_file` is set, to mooncord.log like moondash.
+
+    The file goes to `[logger] path`, else `~/printer_data/logs`.
+    """
     setup_console()
     config = section(sections, "logger")
     if get_bool(config, "disable_file"):
         logger.warning("The log file is disabled")
-        return
-    directory = Path(config.get("path") or config.get("tmp_path") or "/tmp/mooncord_fallback").expanduser()
+        return None
+    directory = Path(config.get("path") or default_directory()).expanduser()
     try:
-        directory.mkdir(parents=True, exist_ok=True)
-        handler = RotatingFileHandler(directory / "mooncord.log", maxBytes=5_000_000, backupCount=2, encoding="utf-8")
-        if handler.stream.tell():
-            handler.doRollover()  # start each run with a fresh file, keeping the previous one
+        writer = BackgroundLog(DailyFileHandler(directory))
     except OSError as error:
         logger.warning("Could not open the log file in %s: %s", directory, error)
-        return
-    handler.setFormatter(file_formatter())
-    logging.getLogger().addHandler(handler)
+        return None
+    logging.getLogger().addHandler(writer.start())
+    atexit.register(writer.stop)
     logger.info("Logging to %s", directory / "mooncord.log")
+    return writer
 
 
 def run_bot(
