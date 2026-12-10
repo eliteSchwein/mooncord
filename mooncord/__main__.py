@@ -15,8 +15,8 @@ def main(argv: list[str] | None = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("printer-info", help="fetch printer information from Moonraker")
     commands.add_parser("watch-status", help="stream live printer status from Moonraker")
-    bot = commands.add_parser("bot", help="run the Discord bot with a guild-scoped /status command")
-    bot.add_argument("--guild-id", type=_discord_guild_id, required=True, help="Discord server ID")
+    bot = commands.add_parser("bot", help="run the Mooncord Discord bot")
+    bot.add_argument("--guild-id", type=_discord_guild_id, help="Discord server ID")
     args = parser.parse_args(argv)
 
     try:
@@ -27,7 +27,13 @@ def main(argv: list[str] | None = None) -> int:
                 raise ValueError("[connection] bot_token is required to run the Discord bot")
             from .discord_bot import run_bot
 
-            asyncio.run(run_bot(config.bot_token, args.guild_id, client))
+            guild_id = args.guild_id
+            if guild_id is None:
+                try:
+                    guild_id = _discord_guild_id(config.sections.get("connection", {}).get("discord_guild_id", ""))
+                except (argparse.ArgumentTypeError, AttributeError):
+                    raise ValueError("Set discord_guild_id in [connection] or pass --guild-id.") from None
+            asyncio.run(run_bot(config.bot_token, guild_id, client, config.sections))
         elif args.command == "watch-status":
             asyncio.run(_print_status(client))
         else:

@@ -52,10 +52,13 @@ To try the Python Discord bot, invite a development bot to your server with the
 ./launch-dev /path/to/config bot --guild-id 123456789012345678
 ```
 
-The bot registers `/status` in that server and replies privately with the printer
-state, current file, and progress when available. Use a separate Discord bot token
-if the TypeScript bot is running. The Python command is available to members who
-can run it in Discord and does not read Mooncord's legacy role and user overrides.
-Notifications and print controls still run through the TypeScript bot.
+The bot registers `/status` and `/temp` in that server. The private panels use
+Discord Components V2. Use the dropdown to switch between printer status and
+temperatures, and **Refresh** to fetch a new reading. The temperature panel
+shows current readings and heater targets. Its controls are read-only.
+
+Use a separate Discord bot token if the TypeScript bot is running. The Python
+commands use Discord's command permissions. Legacy role and user overrides,
+notifications, and print controls still run through the TypeScript bot.
 
 ## Please go into the Wiki Tab for the Guides

@@ -27,17 +27,26 @@ class MoonrakerConfig:
 class MooncordConfig:
     moonraker: MoonrakerConfig
     bot_token: str = field(repr=False)
+    sections: dict = field(default_factory=dict, repr=False)
 
     @classmethod
     def load(cls, config_dir: Path) -> "MooncordConfig":
-        settings = _read_connection(config_dir, config_dir / "mooncord.cfg")
-        url = _connection_url("moonraker_url", settings.get("moonraker_url", "http://127.0.0.1"))
+        sections = _read_sections(config_dir, config_dir / "mooncord.cfg")
+        settings = sections.get("connection", {})
+        url = _connection_url("moonraker_url", _text(settings, "moonraker_url", "http://127.0.0.1"))
         moonraker = MoonrakerConfig(
             url.rstrip("/"),
-            settings.get("moonraker_token", ""),
-            settings.get("moonraker_socket_url", ""),
+            _text(settings, "moonraker_token"),
+            _text(settings, "moonraker_socket_url"),
         )
-        return cls(moonraker, settings.get("bot_token", ""))
+        return cls(moonraker, _text(settings, "bot_token"), sections)
+
+
+def _text(section: dict, key: str, default: str = "") -> str:
+    value = section.get(key, default)
+    if not isinstance(value, str):
+        raise ValueError(f"[connection] {key} must be a text value")
+    return value
 
 
 def _connection_url(key: str, url: str) -> str:
@@ -64,26 +73,34 @@ def _connection_url(key: str, url: str) -> str:
     return parts._replace(scheme=scheme).geturl()
 
 
-def _read_connection(config_dir: Path, path: Path, parents: tuple[Path, ...] = ()) -> dict[str, str]:
-    # The legacy format has include sections and list values that aren't INI.
+def _read_sections(config_dir: Path, path: Path, parents: tuple[Path, ...] = ()) -> dict:
     path = path.resolve()
     if path in parents:
         raise ValueError(f"Circular config include at {path}")
 
-    settings = {}
-    in_connection = False
+    sections = {}
+    section = None
+    list_key = None
     for raw_line in path.read_text(encoding="utf-8-sig").splitlines():
         line = raw_line.split("#", 1)[0].strip()
         if line.startswith("[") and line.endswith("]"):
-            section = line[1:-1]
-            if section.startswith("include "):
-                included_path = config_dir / section.removeprefix("include ").strip()
-                settings.update(_read_connection(config_dir, included_path, (*parents, path)))
+            name = line[1:-1]
+            if name.startswith("include "):
+                included = config_dir / name.removeprefix("include ").strip()
+                for key, values in _read_sections(config_dir, included, (*parents, path)).items():
+                    sections.setdefault(key, {}).update(values)
             else:
-                in_connection = section == "connection"
-        elif in_connection:
+                section = sections.setdefault(name, {})
+                list_key = None
+        elif section is not None and line:
+            if list_key and line.startswith("- "):
+                if section[list_key] == "":
+                    section[list_key] = []
+                section[list_key].append(line[2:].strip().strip("'"))
+                continue
             key, separator, value = line.partition(":")
             key = key.strip()
-            if separator and key in {"moonraker_url", "moonraker_token", "moonraker_socket_url", "bot_token"}:
-                settings[key] = value.strip().strip("'")
-    return settings
+            if separator and key:
+                section[key] = value.strip().strip("'")
+                list_key = key if not section[key] else None
+    return sections
