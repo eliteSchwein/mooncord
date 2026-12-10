@@ -47,6 +47,12 @@ FOREVER = 24 * 3600
 DEFAULT_TIMEOUT = 10
 
 
+def _layout(container: ui.Container) -> ui.LayoutView:
+    view = ui.LayoutView(timeout=None)
+    view.add_item(container)
+    return view
+
+
 def text_view(text: str) -> ui.LayoutView:
     """A Components v2 message that only holds text, for answers that replace a card."""
     view = ui.LayoutView(timeout=None)
@@ -573,15 +579,34 @@ class ComponentRouter:
         await interaction.edit_original_response(view=card.view, attachments=card.discord_files())
 
     async def _timelapse(self, interaction: discord.Interaction, filename: str) -> None:
-        """Render the timelapse and post it as a Components v2 card, so "to list" can turn it back into the list."""
-        await interaction.response.send_message(view=text_view(self.answer(
-            "messages.answers.timelapse_render", interaction.user, "…", timelapsefile=filename)))
+        """Like the TS bot: the list turns into a "rendering" placeholder, then into the video.
+
+        Both are Components v2 cards with the list's colour, so "to list" turns them back.
+        """
+        renderer = self.status.renderer
+        accent = renderer.accent("timelapse_files", renderer.context(self.status.context()))
+        placeholder = self.status.job.asset("timelapse-render.png")
+        container = ui.Container(
+            ui.TextDisplay(self.answer("messages.answers.timelapse_render", interaction.user, "…",
+                                       timelapsefile=filename)[:4000]),
+            accent_colour=accent,
+        )
+        if placeholder[1]:
+            container.add_item(ui.MediaGallery(discord.MediaGalleryItem(media=f"attachment://{placeholder[0]}")))
+        await interaction.response.edit_message(
+            view=_layout(container), attachments=[discord.File(BytesIO(placeholder[1]), filename=placeholder[0])]
+            if placeholder[1] else [])
+
         printing = self.status.current_status == "printing"
         try:
             data = await fetch_timelapse(
                 self.status.connection, self.sections, filename, self.status.upload_limit, printing)
         except (MoonrakerError, TimelapseError) as error:
-            await interaction.edit_original_response(view=text_view(discord.utils.escape_markdown(str(error))[:1900]))
+            failed = ui.Container(ui.TextDisplay(discord.utils.escape_markdown(str(error))[:1900]), accent_colour=accent)
+            back = renderer.button("to_timelapselist")
+            if back is not None:
+                failed.add_item(ui.ActionRow(back))
+            await interaction.edit_original_response(view=_layout(failed), attachments=[])
             return
         text = self.answer("messages.answers.timelapse_download", interaction.user, filename, timelapsefile=filename)
         # attachment:// URLs break on spaces and other special characters.
@@ -589,13 +614,13 @@ class ComponentRouter:
         container = ui.Container(
             ui.TextDisplay(text[:4000]),
             ui.MediaGallery(discord.MediaGalleryItem(media=f"attachment://{name}")),
+            accent_colour=accent,
         )
-        back = self.status.renderer.button("to_timelapselist")
+        back = renderer.button("to_timelapselist")
         if back is not None:
             container.add_item(ui.ActionRow(back))
-        view = ui.LayoutView(timeout=None)
-        view.add_item(container)
-        await interaction.edit_original_response(view=view, attachments=[discord.File(BytesIO(data), filename=name)])
+        await interaction.edit_original_response(
+            view=_layout(container), attachments=[discord.File(BytesIO(data), filename=name)])
 
     # -- modals --------------------------------------------------------------
 

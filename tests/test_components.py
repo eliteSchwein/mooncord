@@ -70,6 +70,10 @@ class Response:
         self.done = True
         self.calls.append(("send", args, kwargs))
 
+    async def edit_message(self, **kwargs):
+        self.done = True
+        self.calls.append(("edit", (), kwargs))
+
     async def send_modal(self, modal):
         self.done = True
         self.calls.append(("modal", modal))
@@ -335,13 +339,17 @@ def test_timelapse_is_a_components_v2_card_that_returns_to_the_list(sections, mo
         await service.cache.refresh()
         watch = Interaction("mooncord:select:timelapse_download|my print.mp4")
         await router.dispatch(watch)
-        _, args, kwargs = watch.response.calls[0]
-        assert not args and isinstance(kwargs["view"], discord.ui.LayoutView)  # no plain content
+        kind, _, kwargs = watch.response.calls[0]
+        assert kind == "edit"  # the list message turns into the placeholder, like the TS bot
+        placeholder = str(kwargs["view"].to_components())
+        assert "attachment://timelapse-render.png" in placeholder and "accent_color" in placeholder
+        assert kwargs["attachments"][0].filename == "timelapse-render.png"
         final = watch.edits[-1]
         assert "content" not in final and isinstance(final["view"], discord.ui.LayoutView)
         assert final["attachments"][0].filename == "my_print.mp4"
         payload = str(final["view"].to_components())
         assert "attachment://my_print.mp4" in payload and "mooncord:button:to_timelapselist" in payload
+        assert "'accent_color': None" not in payload  # the coloured border on the left
 
     asyncio.run(scenario())
 

@@ -465,6 +465,11 @@ class CardRenderer:
             style=STYLES.get(config.get("button_style", "").upper(), discord.ButtonStyle.secondary),
         )
 
+    def accent(self, embed_id: str, context: dict | None = None) -> discord.Colour | None:
+        """The accent colour (the border on the left) configured for an embed."""
+        context = context if context is not None else self.context({})
+        return _colour(self.text(section(self.sections, f"embed {embed_id}").get("color", ""), context))
+
     def label(self, name: str, context: dict | None = None) -> str:
         """A button's emoji and label, the `${button_label}` of messages."""
         config = section(self.sections, f"button {name}")
