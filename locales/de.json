@@ -587,6 +587,7 @@
             "option_description": "Klicken für mehr Details"
         },
         "history_detail_select": {
+            "button": "Ansehen",
             "label": "Wähle ein Eintrag...",
             "option_label": "${data.filename}",
             "option_description": "Klicken für mehr Details"

@@ -303,7 +303,7 @@ class Commands:
             await self.reply(interaction, self.answer("messages.errors.no_history", interaction.user))
             return
         await self.status.cache.ensure(["history"])
-        if not self.status.cache.jobs:
+        if not self.status.cache.job_count:
             await self.reply(interaction, self.answer("messages.errors.no_history", interaction.user))
             return
         await self._page(interaction, "history", "messages.errors.no_history")

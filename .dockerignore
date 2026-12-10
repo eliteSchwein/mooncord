@@ -4,7 +4,6 @@
 .pytest_cache
 **/__pycache__
 *.egg-info
-docs/content/site
 images-workspaces
 temp
 tests

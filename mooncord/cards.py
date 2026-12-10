@@ -91,6 +91,10 @@ class CodeBlock(list):
     """Fields shown as `name  value` rows in a code block."""
 
 
+class LineBlock(list):
+    """Fields shown one per line as `name  value`."""
+
+
 def code_view(fields: list[tuple[str, str]]) -> str:
     width = max((len(name) for name, _ in fields), default=0)
     rows = "\n".join(f"{name.ljust(width)}  {value}" for name, value in fields).replace("`", "'")
@@ -212,15 +216,31 @@ class CardRenderer:
 
         blocks = self._fields(config, context, skip={"temps"} if sensor_select else set())
         blocks[0] = blocks[0] + (extra_fields or [])
-        for index, block in enumerate(block for block in blocks if block):
+        if config.get("fields_style") == "code":  # the configured fields as an aligned code block
+            blocks[0] = CodeBlock(blocks[0])
+        blocks = [block for block in blocks if block]
+        # `image_position: side` puts the image beside the last field group (a legend) instead of below.
+        beside = image is not None and bool(blocks) and config.get("image_position") == "side"
+        for index, block in enumerate(blocks):
             # A little space below the heading, a thin divider between field groups.
             container.add_item(ui.Separator(visible=index > 0, spacing=discord.SeparatorSpacing.small))
-            text = code_view(block) if isinstance(block, CodeBlock) else fields_view(block)
-            container.add_item(ui.TextDisplay(text[:TEXT_LIMIT]))
+            if isinstance(block, CodeBlock):
+                text = code_view(block)
+            elif isinstance(block, LineBlock):
+                text = "\n".join(f"{name}  {value}" for name, value in block)
+            else:
+                text = fields_view(block)
+            if beside and index == len(blocks) - 1:
+                container.add_item(ui.Section(
+                    ui.TextDisplay(text[:TEXT_LIMIT]), accessory=ui.Thumbnail(media=f"attachment://{image[0]}")
+                ))
+            else:
+                container.add_item(ui.TextDisplay(text[:TEXT_LIMIT]))
 
         if image is not None:
             files.append(image)
-            container.add_item(ui.MediaGallery(discord.MediaGalleryItem(media=f"attachment://{image[0]}")))
+            if not beside:
+                container.add_item(ui.MediaGallery(discord.MediaGalleryItem(media=f"attachment://{image[0]}")))
 
         if config.get("timestamp", "").lower() == "true":
             footer = f"{footer} <t:{int(time.time())}:f>".strip()
@@ -305,10 +325,15 @@ class CardRenderer:
                                       only=context.get("temperature_filter"))
         if name == "print_history":
             stats = lookup(context, "print_stats.stats", {})
-            rows = []
-            for status, count in (stats.items() if isinstance(stats, dict) else ()):
-                rows.append((f"{icon(self.sections, status)} {status}".strip(), str(count)))
-            return rows
+            stats = {status: count for status, count in (stats.items() if isinstance(stats, dict) else ())
+                     if isinstance(count, (int, float)) and count > 0}
+            total = sum(stats.values()) or 1
+            # One line per status, its colour first (as in the donut), most frequent first.
+            return LineBlock(
+                (f"{icon(self.sections, status)} {status.replace('_', ' ').title()}".strip(),
+                 f"**{count:g}** · {count / total:.0%}")
+                for status, count in sorted(stats.items(), key=lambda item: -item[1])
+            )
         if name == "spoolman":
             spool = context.get("spoolman")
             if not isinstance(spool, dict):

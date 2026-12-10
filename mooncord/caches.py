@@ -31,6 +31,9 @@ class DataCache:
         self.sections = sections
         self.files: dict[str, list[dict]] = {key: [] for key in FILE_ROOTS.values()}
         self.history: dict | None = None
+        self._job_stats: dict[str, int] = {}
+        self._file_jobs: dict[str, dict] = {}
+        self._job_count = 0
         self.power_devices: list[dict] = []
         self.timelapse_settings: dict = {}
         self.proc_stats: dict = {}
@@ -107,15 +110,26 @@ class DataCache:
     # -- history -----------------------------------------------------------
 
     async def load_history(self) -> dict | None:
+        """Read the history totals and summarise every job, without keeping the jobs.
+
+        Only the status counts (for the donut) and each file's results (for the
+        G-code list) stay in memory; pages and details request their jobs from
+        Moonraker when they are shown.
+        """
         async with self._history_lock:
             totals = await self._call("server.history.totals")
             if not isinstance(totals, dict):
                 return self.history
             totals.pop("auxiliary_totals", None)
-            total_jobs = totals.get("job_totals", {}).get("total_jobs", 0)
-            jobs: list[dict] = []
-            start = 0
-            while start < (total_jobs if isinstance(total_jobs, int) else 0):
+            try:
+                # Moonraker may report the count as a float (633.0).
+                total_jobs = int(float(totals.get("job_totals", {}).get("total_jobs") or 0))
+            except (TypeError, ValueError):
+                total_jobs = 0
+            stats: dict[str, int] = {}
+            files: dict[str, dict] = {}
+            listed, start = 0, 0
+            while start < total_jobs:
                 result = await self._call("server.history.list", {"limit": HISTORY_CHUNK, "start": start})
                 chunk = result.get("jobs") if isinstance(result, dict) else None
                 if not isinstance(chunk, list) or not chunk:
@@ -123,41 +137,48 @@ class DataCache:
                 for job in chunk:
                     if not isinstance(job, dict):
                         continue
-                    for key in ("auxiliary_data", "exists", "user"):
-                        job.pop(key, None)
-                    if isinstance(job.get("metadata"), dict):
-                        job["metadata"].pop("thumbnails", None)
-                        job["metadata"].pop("uuid", None)
-                    jobs.append(job)
+                    listed += 1
+                    status = str(job.get("status") or "unknown")
+                    stats[status] = stats.get(status, 0) + 1
+                    entry = files.setdefault(str(job.get("filename") or ""), {"latest": status, "time": -1.0, "counts": {}})
+                    entry["counts"][status] = entry["counts"].get(status, 0) + 1
+                    started = job.get("start_time") if isinstance(job.get("start_time"), (int, float)) else 0
+                    if started > entry["time"]:
+                        entry["latest"], entry["time"] = status, started
                 start += len(chunk)
-            jobs.sort(key=lambda job: str(job.get("job_id", "")), reverse=True)
-            self.history = {"total": totals, "jobs": {"count": total_jobs, "jobs": jobs}}
+            self._job_stats, self._file_jobs, self._job_count = stats, files, listed
+            self.history = {"total": totals, "jobs": {"count": listed}}
+            logger.info("Summarised %d history jobs (%d files)", listed, len(files))
             return self.history
 
     @property
-    def jobs(self) -> list[dict]:
-        return (self.history or {}).get("jobs", {}).get("jobs", [])
+    def job_count(self) -> int:
+        return self._job_count
 
-    def job(self, job_id: str) -> dict | None:
-        return next((job for job in self.jobs if str(job.get("job_id")) == job_id), None)
+    async def jobs_page(self, start: int, limit: int) -> list[dict]:
+        """One page of jobs, newest first, straight from Moonraker."""
+        result = await self._call("server.history.list", {"limit": limit, "start": start, "order": "desc"})
+        jobs = result.get("jobs") if isinstance(result, dict) else None
+        return [job for job in jobs if isinstance(job, dict)] if isinstance(jobs, list) else []
+
+    async def job(self, job_id: str) -> dict | None:
+        result = await self._call("server.history.get_job", {"uid": job_id})
+        job = result.get("job") if isinstance(result, dict) else None
+        return job if isinstance(job, dict) else None
+
+    def file_stats(self, filename: str) -> dict[str, int]:
+        """How often each status occurred for a file."""
+        return dict((self._file_jobs.get(filename) or {}).get("counts", {}))
 
     def job_status(self, filename: str) -> dict | None:
-        """The latest job status of a file and how often in a row it ended that way."""
-        jobs = sorted(
-            (job for job in self.jobs if job.get("filename") == filename),
-            key=lambda job: job.get("start_time") or 0, reverse=True,
-        )
-        if not jobs:
+        """The latest job status of a file and how often it ended that way."""
+        entry = self._file_jobs.get(filename)
+        if not entry:
             return None
-        status = jobs[0].get("status")
-        return {"status": status, "count": sum(1 for job in jobs if job.get("status") == status)}
+        return {"status": entry["latest"], "count": entry["counts"].get(entry["latest"], 0)}
 
     def print_stats(self) -> dict:
-        stats: dict[str, int] = {}
-        for job in self.jobs:
-            status = str(job.get("status", "unknown"))
-            stats[status] = stats.get(status, 0) + 1
-        return {"count": len(self.jobs), "stats": stats}
+        return {"count": self._job_count, "stats": dict(self._job_stats)}
 
     # -- power devices and settings -----------------------------------------
 

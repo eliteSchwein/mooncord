@@ -1,6 +1,5 @@
 .idea/
 temp/
-docs/content/site
 /mooncord.cfg
 mooncord.log
 *_dump.json

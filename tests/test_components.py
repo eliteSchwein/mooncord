@@ -47,11 +47,16 @@ class Connection(FakeConnection):
             return {"gcodes": GCODES, "config": [{"path": "printer.cfg", "modified": 1}]}.get(params["root"], [])
         if method == "server.files.metadata":
             return {"estimated_time": 3725, "slicer": "PrusaSlicer", "filename": params["filename"]}
-        if method == "server.history.totals":
-            return {"job_totals": {"total_jobs": len(JOBS), "total_time": 125, "total_print_time": 125,
+        if method == "server.history.totals":  # Moonraker sends total_jobs as a float
+            return {"job_totals": {"total_jobs": float(len(JOBS)), "total_time": 125, "total_print_time": 125,
                                    "total_filament_used": 1500, "longest_job": 60, "longest_print": 60}}
         if method == "server.history.list":
             return {"jobs": [dict(job) for job in JOBS[params["start"]:params["start"] + params["limit"]]]}
+        if method == "server.history.get_job":
+            job = next((job for job in JOBS if job["job_id"] == params["uid"]), None)
+            if job is None:
+                raise MoonrakerError("not found")
+            return {"job": dict(job)}
         return await super().call(method, params, timeout)
 
 
@@ -268,14 +273,24 @@ def test_history_pages_start_with_the_graph(sections):
         router, service, _ = make(sections)
         first = await router.pages.page("history")
         text = all_texts(first.view)
-        assert page_counter(first.view) == "Page 1/2" and "completed" in text and any(name == "graph.png" for name, _ in first.files)
+        assert page_counter(first.view) == "Page 1/2" and any(name == "graph.png" for name, _ in first.files)
+        assert "```\nTotal Jobs" in text  # the totals as a code block
+        assert "🟢 Completed  **2** · 67%" in text  # one line per status, most frequent first
         ids = set(custom_ids(first.view.to_components()))
         assert "mooncord:button:next_page_history|history:1" in ids
+        assert "jobs" not in service.cache.history["jobs"]  # only totals and summaries stay in memory
+        assert service.cache.job_status("part00.gcode") == {"status": "completed", "count": 2}
+        service.connection.calls.clear()
         second = await router.pages.page("history", 1, up=True)
-        assert "part01.gcode" in all_texts(second.view)
-        assert "mooncord:select:history_detail_select" in set(custom_ids(second.view.to_components()))
+        assert ("server.history.list", {"limit": 5, "start": 0, "order": "desc"}) in service.connection.calls
+        text = all_texts(second.view)
+        assert "**part01.gcode**" in text and "Completed" in text  # an entry with its status line
+        assert any(name.startswith("entry") for name, _ in second.files)  # with a thumbnail
+        ids = set(custom_ids(second.view.to_components()))
+        assert "mooncord:select:history_detail_select|000001" in ids  # a View button per job
+        assert "mooncord:select:history_detail_select" not in ids
 
-        detail = Interaction("mooncord:select:history_detail_select", values=["000001"])
+        detail = Interaction("mooncord:select:history_detail_select|000001")
         await router.dispatch(detail)
         assert "part01.gcode" in all_texts(detail.edits[-1]["view"])
 

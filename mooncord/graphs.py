@@ -167,23 +167,24 @@ def history_donut(stats: dict[str, int], colors: dict[str, str]) -> bytes | None
     total = sum(count for count in stats.values() if count > 0)
     if total <= 0:
         return None
-    size, ring = 800, 170
+    size, ring, margin = 800, 200, 4  # fills its square: Discord shows it as a small thumbnail
     scale = 2
     image = Image.new("RGBA", (size * scale, size * scale), (0, 0, 0, 0))
     draw = ImageDraw.Draw(image)
-    box = [20 * scale, 20 * scale, (size - 20) * scale, (size - 20) * scale]
+    box = [margin * scale, margin * scale, (size - margin) * scale, (size - margin) * scale]
     angle = -90.0
-    for status, count in stats.items():
+    # Most frequent first, clockwise from the top: the same order as the legend.
+    for status, count in sorted(stats.items(), key=lambda item: -item[1]):
         if count <= 0:
             continue
         sweep = 360 * count / total
         draw.pieslice(box, angle, angle + sweep, fill=rgba(colors.get(status, "686d75")))
         angle += sweep
-    inner = (20 + ring) * scale
+    inner = (margin + ring) * scale
     draw.ellipse([inner, inner, size * scale - inner, size * scale - inner], fill=(0, 0, 0, 0))
     image = image.resize((size, size), Image.LANCZOS)
     draw = ImageDraw.Draw(image)
-    draw.text((size / 2, size / 2), str(total), font=_font(150), fill=LABEL, anchor="mm")
+    draw.text((size / 2, size / 2), str(total), font=_font(170), fill=LABEL, anchor="mm")
     return _png(image)
 
 

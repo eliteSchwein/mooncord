@@ -557,15 +557,12 @@ class ComponentRouter:
 
     async def _history_detail(self, interaction: discord.Interaction, job_id: str) -> None:
         await self.status.cache.ensure(["history"])
-        job = self.status.cache.job(job_id)
+        job = await self.status.cache.job(job_id)
         if job is None:
             await interaction.followup.send(self.answer("messages.errors.no_entries", interaction.user))
             return
         filename = str(job.get("filename") or "")
-        stats: dict[str, int] = {}
-        for entry in self.status.cache.jobs:
-            if entry.get("filename") == filename:
-                stats[str(entry.get("status"))] = stats.get(str(entry.get("status")), 0) + 1
+        stats = self.status.cache.file_stats(filename)
         details = await self.pages.file_details(filename) if filename else {}
         metadata = job.get("metadata") if isinstance(job.get("metadata"), dict) else {}
         extra = {

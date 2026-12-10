@@ -22,6 +22,11 @@ def page_state(page_id: str, page: int) -> str:
     return f"{page_id}:{page}"
 
 
+def status_name(status: str) -> str:
+    """`klippy_shutdown` → `Klippy Shutdown`."""
+    return status.replace("_", " ").title()
+
+
 def entry_state(page_id: str, index: int, item: dict) -> str:
     """The value an entry button selects: its path, or its position when the path is too long."""
     value = str(item.get("path") or item.get("job_id") or "")
@@ -60,9 +65,12 @@ class Pages:
         config = section(self.sections, f"embed {page_id}")
         await self.cache.ensure(get_list(config, "fetch"))
         embeds = get_list(config, "page_embed_entries")
-        data = self.data(page_id)
+        # `page_source: history` pages request their entries from Moonraker instead of a cache.
+        remote = config.get("page_source") == "history"
+        data = [] if remote else self.data(page_id)
+        count = self.cache.job_count if remote else len(data)
         per_page = self.per_page(page_id)
-        last = ceil(len(data) / per_page) + len(embeds)
+        last = ceil(count / per_page) + len(embeds)
         if last == 0:
             return None
         page = current - 1
@@ -74,10 +82,10 @@ class Pages:
         state = page_state(page_id, page + 1)
         if page < len(embeds):
             return await self.status.card(embeds[page], {"pages": pages}, state=state)
-        if not data:
+        if not count:
             return None
         start = (page - len(embeds)) * per_page
-        raw = data[start : start + per_page]
+        raw = await self.cache.jobs_page(start, per_page) if remote else data[start : start + per_page]
         template = self.status.locale.get(f"pages.{page_id}.entry_label") or "`${data.path}`"
         base = self.status.renderer.context(self.status.context())
         labels = [render(str(template), {**base, "data": entry}) for entry in raw]
@@ -102,6 +110,8 @@ class Pages:
 
     async def graph_entries(self, page_id: str, raw: list) -> list[Entry]:
         async def entry(index: int, item: dict) -> Entry:
+            if page_id == "history":
+                return await self.history_entry(index, item)
             path = str(item.get("path", ""))
             name = discord.utils.escape_markdown(path)
             if page_id == "timelapse_files":
@@ -116,6 +126,24 @@ class Pages:
             return Entry(f"**{name}**\n-# {line}", (f"entry{index}{PurePosixPath(thumbnail[0]).suffix}", thumbnail[1]))
 
         return list(await asyncio.gather(*(entry(index, item) for index, item in enumerate(raw) if isinstance(item, dict))))
+
+    async def history_entry(self, index: int, job: dict) -> Entry:
+        """A print job: file name, then status, end time, duration and filament in small text."""
+        filename = str(job.get("filename") or "")
+        status = str(job.get("status") or "")
+        parts = [f"{icon(self.sections, status)} {status_name(status)}".strip()]
+        end = job.get("end_time") or job.get("start_time")
+        if isinstance(end, (int, float)) and end > 0:
+            parts.append(f"<t:{int(end)}:f>")
+        duration = job.get("print_duration")
+        if isinstance(duration, (int, float)) and duration > 0:
+            parts.append(format_time(duration))
+        filament = job.get("filament_used")
+        if isinstance(filament, (int, float)) and filament > 0:
+            parts.append(f"{filament / 1000:.2f} m")
+        thumbnail = await self.status.job.thumbnail(filename)
+        return Entry(f"**{discord.utils.escape_markdown(filename)}**\n-# {' · '.join(parts)}",
+                     (f"entry{index}{PurePosixPath(thumbnail[0]).suffix}", thumbnail[1]))
 
     def resolve(self, value: str) -> str:
         """Turn an `@<list>:<index>` entry button value back into the entry's path."""
