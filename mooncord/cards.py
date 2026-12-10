@@ -81,6 +81,20 @@ FIELD_SEPARATOR = "  ·  "
 MAX_SENSOR_SECTIONS = 7  # 4 components each with the divider; Discord allows 40 per message
 
 
+CODE_PARTIALS = {"versions", "updates"}  # software and versions, shown as an aligned code block
+FENCE = "`" * 3
+
+
+class CodeBlock(list):
+    """Fields shown as `name  value` rows in a code block."""
+
+
+def code_view(fields: list[tuple[str, str]]) -> str:
+    width = max((len(name) for name, _ in fields), default=0)
+    rows = "\n".join(f"{name.ljust(width)}  {value}" for name, value in fields).replace("`", "'")
+    return f"{FENCE}\n{rows}\n{FENCE}"
+
+
 def field_text(name: str, value: str) -> str:
     """One field as `**name** value`; extra value lines follow in brackets."""
     first, *rest = [line.strip() for line in value.split("\n") if line.strip()] or [""]
@@ -188,7 +202,8 @@ class CardRenderer:
         for index, block in enumerate(block for block in blocks if block):
             # A little space below the heading, a thin divider between field groups.
             container.add_item(ui.Separator(visible=index > 0, spacing=discord.SeparatorSpacing.small))
-            container.add_item(ui.TextDisplay(fields_view(block)[:TEXT_LIMIT]))
+            text = code_view(block) if isinstance(block, CodeBlock) else fields_view(block)
+            container.add_item(ui.TextDisplay(text[:TEXT_LIMIT]))
 
         if image is not None:
             files.append(image)
@@ -255,7 +270,10 @@ class CardRenderer:
             if value and "N/A" not in value:
                 fields.append((name, value))
             index += 1
-        return [fields] + [self.partial(partial, context) for partial in get_list(config, "partials") if partial not in skip]
+        return [fields] + [
+            CodeBlock(self.partial(partial, context)) if partial in CODE_PARTIALS else self.partial(partial, context)
+            for partial in get_list(config, "partials") if partial not in skip
+        ]
 
     def partial(self, name: str, context: dict) -> list[tuple[str, str]]:
         state = context.get("state", {})
@@ -292,7 +310,7 @@ class CardRenderer:
                 if component != "system" and isinstance(data, dict) and data.get("version"):
                     version = str(data["version"])
                     if data.get("remote_version") and data["remote_version"] != data["version"]:
-                        version += f" **({data['remote_version']})**"
+                        version += f" → {data['remote_version']}"
                     rows.append((component, version))
             return rows
         if name == "updates":
@@ -306,7 +324,7 @@ class CardRenderer:
                                  f"{self.locale.text('embeds.fields.packages', 'Packages')}: {data.get('package_count', 0)}"))
                 elif data.get("version"):
                     remote = data.get("remote_version")
-                    rows.append((component, f"{data['version']}" + (f" → 🆕 {remote}" if remote and remote != data["version"] else "")))
+                    rows.append((component, f"{data['version']}" + (f" → {remote}" if remote and remote != data["version"] else "")))
             return rows
         return []
 
