@@ -73,10 +73,6 @@
         "exclude_detail": {
             "title": "Do you want to exclude the Object?"
         },
-        "fileinfo": {
-            "title": "File Informations",
-            "description": "Print Time: ${estimated_time}\nSlicer: ${slicer}\nSlicer Version: ${slicer_version}\nHeight: ${object_height}mm"
-        },
         "gcode_files": {
             "title": "Gcode Files",
             "footer": "Page ${pages}"
@@ -111,8 +107,7 @@
             "title": "Notification"
         },
         "printjob_start_request": {
-            "title": "Start Print Job?",
-            "description": "Print Time: ${estimated_time}\nSlicer: ${slicer}\nSlicer Version: ${slicer_version}\nHeight: ${object_height}mm"
+            "title": "Start Print Job?"
         },
         "printjob_cancel_request": {
             "title": "Cancel Print Job?"
@@ -282,7 +277,18 @@
             "invalid": "Invalid",
             "z_offset": "Z Offset",
             "pressure_advance": "Pressure Advance",
-            "smooth_time": "Smooth Time"
+            "smooth_time": "Smooth Time",
+            "filament": "Filament",
+            "no_lane": "No lane is mapped to this tool",
+            "lane_empty": "The lane is empty",
+            "material_mismatch": "${material} instead of ${needed}",
+            "not_enough_filament": "Only ${weight} left",
+            "in_toolhead": "In the toolhead",
+            "weight": "Weight",
+            "length": "Length",
+            "first_layer": "First Layer",
+            "size": "Size",
+            "uploaded": "Uploaded"
         },
         "systeminfo_services": {
             "title": "Services"
@@ -292,6 +298,9 @@
         },
         "tune": {
             "title": "Tune"
+        },
+        "printjob_afc_map": {
+            "title": "Lane Mapping"
         }
     },
     "messages": {
@@ -549,6 +558,12 @@
         },
         "last_page_configs_download": {
             "label": "Last Page"
+        },
+        "afc_map": {
+            "label": "Lanes"
+        },
+        "afc_map_done": {
+            "label": "Done"
         }
     },
     "selections": {
@@ -577,7 +592,7 @@
             "option_description": "Click for Download"
         },
         "printlist_view_printjob": {
-            "button": "View",
+            "button": "Print",
             "label": "Select a File",
             "option_label": "${data.path}",
             "option_description": "Click for more Details"
@@ -622,6 +637,9 @@
                     "value": "update"
                 }
             ]
+        },
+        "afc_map": {
+            "label": "Lane for ${tool}"
         }
     },
     "commands": {

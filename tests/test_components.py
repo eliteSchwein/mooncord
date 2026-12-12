@@ -1,7 +1,9 @@
 import asyncio
+from io import BytesIO
 from types import SimpleNamespace
 
 import discord
+from PIL import Image
 from discord.components import _component_factory
 
 from mooncord.components import ComponentRouter, card_author, selected_option
@@ -229,13 +231,11 @@ def test_file_card_buttons_read_the_author_line(sections):
         router, service, connection = make(sections)
         select = Interaction("mooncord:select:printlist_view_printjob", values=["sub/my_part.gcode"])
         await router.dispatch(select)
-        fileinfo = select.edits[-1]["view"]
-        assert card_author(Message(SimpleNamespace(view=fileinfo))) == "sub/my_part.gcode"
-
-        start = Interaction("mooncord:button:printjob_start", Message(SimpleNamespace(view=fileinfo)))
-        await router.dispatch(start)
-        request = start.edits[-1]["view"]
+        request = select.edits[-1]["view"]  # the file card is the start request
+        assert card_author(Message(SimpleNamespace(view=request))) == "sub/my_part.gcode"
         assert "Start Print Job?" in all_texts(request)
+        ids = [item.get("custom_id") for item in _walk_payload(request.to_components())]
+        assert "mooncord:button:afc_map" not in ids  # no AFC
 
         accept = Interaction("mooncord:button:printjob_request_accept", Message(SimpleNamespace(view=request)))
         await router.dispatch(accept)
@@ -452,3 +452,86 @@ def test_tune_card_steps_and_resets(sections, monkeypatch):
             "M220 S120", "SET_GCODE_OFFSET Z=-0.050 MOVE=1", "SET_PRESSURE_ADVANCE ADVANCE=0.0300"]
 
     asyncio.run(scenario())
+
+
+def test_print_start_cards_show_the_afc_filament(sections):
+    from test_filament import METADATA, STATE
+
+    async def scenario():
+        router, service, connection = make(sections)
+        connection.state.update(STATE)
+        details = {"filename": "part.gcode", "estimated_time": "1h 2m 5s", "filament_weight_total": 126.6,
+                   "filament_total": 42000, "object_height": 8.65, "slicer": "OrcaSlicer", "slicer_version": "2.5.2",
+                   **METADATA}
+        png = BytesIO()
+        Image.new("RGBA", (32, 32), (255, 0, 0, 255)).save(png, format="PNG")
+        request = await service.card("printjob_start_request", details, thumbnail=("thumbnail.png", png.getvalue()))
+        text = all_texts(request.view)
+        assert "🧵 In the toolhead: **lane2**" in text and "⚠️ **T0** ASA instead of ABS" in text and "Filament" not in text
+        payload = request.view.to_components()[0]["components"]
+        assert payload[2]["type"] == 12  # the preview with the file's facts, drawn as one image
+        assert payload[3]["type"] == 12 and "filament.png" in dict(request.files)  # then the tool tiles
+        preview = Image.open(BytesIO(dict(request.files)["preview.png"]))
+        assert preview.width > preview.height
+        broken = await service.card("printjob_start_request", details, thumbnail=("thumbnail.png", b"\x89PNG"))
+        assert broken.view.to_components()[0]["components"][1]["type"] == 9  # a small thumbnail instead
+        ids = [item.get("custom_id") for item in _walk_payload(request.view.to_components())]
+        assert "mooncord:button:afc_map" in ids and not any(str(i).startswith("mooncord:select:afc_map") for i in ids)
+        rows = [[button["custom_id"].removeprefix("mooncord:button:") for button in row["components"]]
+                for row in _walk_payload(request.view.to_components()) if row.get("type") == 1]
+        assert rows == [["printjob_request_accept", "printjob_request_deny"], ["afc_map"],
+                        ["printjob_download", "printjob_delete_request", "to_printlist"]]  # no timelapse component
+        assert [item["type"] for item in payload[-5:]] == [1, 14, 1, 14, 1]  # a divider between the rows
+
+        started = await service.card("printjob_start", images=False)
+        assert "🧵 ⚫ **lane2** · ASA · 1.00 kg" in all_texts(started.view)
+
+    asyncio.run(scenario())
+
+
+def test_print_start_tools_can_be_mapped_to_other_lanes(sections, monkeypatch):
+    from test_filament import METADATA, STATE
+    import mooncord.components as components_module
+
+    monkeypatch.setattr(components_module, "AFC_SETTLE", 0)
+
+    async def scenario():
+        router, service, connection = make(sections)
+        connection.state.update(STATE)
+        start = await service.card("printjob_start_request", {"filename": "part.gcode", **METADATA})
+        open_map = Interaction("mooncord:button:afc_map", Message(start))
+        await router.dispatch(open_map)
+        request = SimpleNamespace(view=open_map.edits[-1]["view"])
+        assert "Lane Mapping" in all_texts(request.view)
+        assert "filament.png" in [item["media"]["url"].removeprefix("attachment://")
+                                  for item in _walk_payload(request.view.to_components()) if "media" in item]
+        selects = [item for item in _walk_payload(request.view.to_components()) if item.get("type") == 3]
+        assert [select["custom_id"] for select in selects] == ["mooncord:select:afc_map|T0"]  # the fake file uses T0 only
+        chosen = [option for option in selects[0]["options"] if option.get("default")]
+        assert [option["label"] for option in chosen] == ["T0 → lane2"]
+        assert selects[0]["options"][2]["description"] == "The lane is empty · T1"
+
+        choose = Interaction("mooncord:select:afc_map|T0", Message(request), values=["lane3"])
+        await router.dispatch(choose)
+        assert ("printer.gcode.script", {"script": "SET_MAP LANE=lane3 MAP=T0"}) in connection.calls
+        assert choose.edits and card_author(Message(SimpleNamespace(view=choose.edits[-1]["view"]))) == "part.gcode"
+        assert "Lane Mapping" in all_texts(choose.edits[-1]["view"])
+
+        done = Interaction("mooncord:button:afc_map_done", Message(request))
+        await router.dispatch(done)
+        assert "Start Print Job?" in all_texts(done.edits[-1]["view"])
+
+        bogus = Interaction("mooncord:select:afc_map|T0;M112", Message(request), values=["lane3"])
+        await router.dispatch(bogus)
+        assert not any("M112" in str(params) for _, params in connection.calls)
+
+    asyncio.run(scenario())
+
+
+def _walk_payload(payload):
+    if isinstance(payload, dict):
+        yield payload
+        payload = list(payload.values())
+    if isinstance(payload, list):
+        for value in payload:
+            yield from _walk_payload(value)

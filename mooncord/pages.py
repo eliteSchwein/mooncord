@@ -13,7 +13,7 @@ from pathlib import PurePosixPath
 
 import discord
 
-from .cards import Card, Entry
+from .cards import Card, Entry, file_size
 from .config import get_bool, get_list, section
 from .locale import format_time, icon, lookup, render
 from .status import StatusService
@@ -31,15 +31,6 @@ def entry_state(page_id: str, index: int, item: dict) -> str:
     """The value an entry button selects: its path, or its position when the path is too long."""
     value = str(item.get("path") or item.get("job_id") or "")
     return value if 0 < len(value) <= 55 else f"@{page_id}:{index}"
-
-
-def file_size(size: object) -> str:
-    if not isinstance(size, (int, float)) or isinstance(size, bool):
-        return ""
-    for unit, factor in (("GB", 1024**3), ("MB", 1024**2), ("KB", 1024)):
-        if size >= factor:
-            return f"{size / factor:.1f} {unit}"
-    return f"{int(size)} B"
 
 
 def file_entry(item: dict) -> Entry:

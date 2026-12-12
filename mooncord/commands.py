@@ -272,7 +272,7 @@ class Commands:
 
     @requires("fileinfo")
     async def file_info(self, interaction: discord.Interaction, file: str) -> None:
-        await self._file_card(interaction, "fileinfo", _gcode_name(file))
+        await self._file_card(interaction, "printjob_start_request", _gcode_name(file))
 
     async def _file_card(self, interaction: discord.Interaction, embed_id: str, filename: str) -> None:
         details = await self.pages.file_details(filename)

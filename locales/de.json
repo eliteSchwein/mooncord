@@ -73,10 +73,6 @@
         "exclude_detail": {
             "title": "Willst du das Objekt ausschließen?"
         },
-        "fileinfo": {
-            "title": "Datei Informationen",
-            "description": "Druckzeit: ${estimated_time}\nSlicer: ${slicer}\nSlicer Version: ${slicer_version}\nHöhe: ${object_height}mm"
-        },
         "gcode_files": {
             "title": "Gcode Dateien",
             "footer": "Seite ${pages}"
@@ -111,8 +107,7 @@
             "title": "Benachrichtigung"
         },
         "printjob_start_request": {
-            "title": "Druckauftrag starten?",
-            "description": "Druckzeit: ${estimated_time}\nSlicer: ${slicer}\nSlicer Version: ${slicer_version}\nHöhe: ${object_height}mm"
+            "title": "Druckauftrag starten?"
         },
         "printjob_cancel_request": {
             "title": "Druckauftrag abbrechen?"
@@ -285,7 +280,18 @@
             "invalid": "Ungültig",
             "z_offset": "Z-Versatz",
             "pressure_advance": "Pressure Advance",
-            "smooth_time": "Glättungszeit"
+            "smooth_time": "Glättungszeit",
+            "filament": "Filament",
+            "no_lane": "Diesem Werkzeug ist keine Spur zugeordnet",
+            "lane_empty": "Die Spur ist leer",
+            "material_mismatch": "${material} statt ${needed}",
+            "not_enough_filament": "Nur noch ${weight} übrig",
+            "in_toolhead": "Im Druckkopf",
+            "weight": "Gewicht",
+            "length": "Länge",
+            "first_layer": "Erste Schicht",
+            "size": "Größe",
+            "uploaded": "Hochgeladen"
         },
         "systeminfo_services": {
             "title": "Dienste"
@@ -295,6 +301,9 @@
         },
         "tune": {
             "title": "Feinabstimmung"
+        },
+        "printjob_afc_map": {
+            "title": "Spurzuordnung"
         }
     },
     "messages": {
@@ -557,6 +566,12 @@
         },
         "update_system": {
             "label": "Aktualisieren"
+        },
+        "afc_map": {
+            "label": "Spuren"
+        },
+        "afc_map_done": {
+            "label": "Fertig"
         }
     },
     "selections": {
@@ -585,7 +600,7 @@
             "option_description": "Klicken zum Downloaden"
         },
         "printlist_view_printjob": {
-            "button": "Ansehen",
+            "button": "Drucken",
             "label": "Wähle eine Datei...",
             "option_label": "${data.path}",
             "option_description": "Klicken für mehr Details"
@@ -630,6 +645,9 @@
                     "value": "update"
                 }
             ]
+        },
+        "afc_map": {
+            "label": "Spur für ${tool}"
         }
     },
     "commands": {

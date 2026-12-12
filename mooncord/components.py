@@ -25,6 +25,7 @@ from urllib.parse import quote
 import discord
 from discord import ui
 
+from . import filament
 from .cards import BUTTON_PREFIX, SELECT_PREFIX, Card, split_custom_id
 from .config import get_bool, get_list, section
 from .console import FAILED, RUNNING, Console, ConsoleResult
@@ -46,6 +47,7 @@ MODAL_PREFIX = "mooncord:modal:"
 MODAL_INPUTS = 5
 FOREVER = 24 * 3600
 DEFAULT_TIMEOUT = 10
+AFC_SETTLE = 0.5
 
 
 def _layout(container: ui.Container) -> ui.LayoutView:
@@ -183,7 +185,7 @@ class ComponentRouter:
         if kind == "select_menu":
             if state and not interaction.data.get("values"):
                 interaction.data["values"] = [self.pages.resolve(state)]  # an entry button
-            await self._guard(interaction, self._select(interaction, name))
+            await self._guard(interaction, self._select(interaction, name, state))
         else:
             await self._guard(interaction, self._button(interaction, name, state))
         return True
@@ -522,7 +524,7 @@ class ComponentRouter:
 
     # -- selects -------------------------------------------------------------
 
-    async def _select(self, interaction: discord.Interaction, name: str) -> None:
+    async def _select(self, interaction: discord.Interaction, name: str, state: str = "") -> None:
         values = [str(value) for value in interaction.data.get("values", [])]
         if not values:
             return
@@ -537,6 +539,9 @@ class ComponentRouter:
         if name == "timelapse_download":
             await self._timelapse(interaction, value)
             return
+        if name == "afc_map":
+            await self._afc_map(interaction, state, value)
+            return
         await interaction.response.defer()
         if name == "status_webcam":
             if self.status.webcams.choose(value):
@@ -550,7 +555,7 @@ class ComponentRouter:
             if not details.get("found"):
                 await interaction.followup.send(self.answer("messages.errors.file_not_found", user))
                 return
-            card = await self.status.card("fileinfo", details, thumbnail=await self.status.job.thumbnail(value))
+            card = await self.status.card("printjob_start_request", details, thumbnail=await self.status.job.thumbnail(value))
             await interaction.edit_original_response(view=card.view, attachments=card.discord_files())
         elif name == "show_temp":
             graph = await self.status.temperature_graph(value)
@@ -568,6 +573,24 @@ class ComponentRouter:
             await interaction.edit_original_response(view=card.view, attachments=card.discord_files())
         elif name == "history_detail_select":
             await self._history_detail(interaction, value)
+
+    async def _afc_map(self, interaction: discord.Interaction, tool: str, lane: str) -> None:
+        """Map a tool of the file to another AFC lane (`SET_MAP`, which swaps the maps), then show the map card again."""
+        if not re.fullmatch(r"T\d+", tool) or lane not in filament.afc_lanes(self.status.connection.state):
+            await self._send(interaction, self.answer("messages.errors.not_ready", interaction.user), ephemeral=True)
+            return
+        await interaction.response.defer()
+        logger.info("Map %s to the AFC lane %s", tool, lane)
+        await self.status.connection.call("printer.gcode.script", {"script": f"SET_MAP LANE={lane} MAP={tool}"},
+                                          timeout=FOREVER)
+        await asyncio.sleep(AFC_SETTLE)  # the new maps arrive with the next status update
+        filename = card_author(interaction.message)
+        details = await self.pages.file_details(filename)
+        if not details.get("found"):
+            await interaction.followup.send(self.answer("messages.errors.file_not_found", interaction.user))
+            return
+        card = await self.status.card("printjob_afc_map", details, thumbnail=await self.status.job.thumbnail(filename))
+        await interaction.edit_original_response(view=card.view, attachments=card.discord_files())
 
     async def _history_detail(self, interaction: discord.Interaction, job_id: str) -> None:
         await self.status.cache.ensure(["history"])

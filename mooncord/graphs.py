@@ -350,3 +350,119 @@ def gauge(value: float, kind: str = "speed", caption: str = "") -> bytes:
     if caption:  # which dial this is, below the readout
         draw.text((cx * scale, 205 * scale), caption, font=_font(20 * scale), fill=GAUGE_TICK, anchor="mm")
     return _png(image.resize((width, height), Image.LANCZOS))
+
+
+# The file cards' images have no background of their own and mid-grey tiles with white text,
+# which read well on Discord's dark and light theme alike.
+CARD_WIDTH = 864
+TILE = (92, 95, 105, 255)
+TILE_LABEL = (214, 217, 224, 255)
+TILE_TEXT = (255, 255, 255, 255)
+DARK_INK = (24, 25, 28, 255)
+TILE_RADIUS = 14
+
+
+def _fit(draw: ImageDraw.ImageDraw, text: str, font, width: float) -> str:
+    """Cut `text` with an ellipsis until it fits `width`."""
+    if draw.textlength(text, font=font) <= width:
+        return text
+    while text and draw.textlength(text + "…", font=font) > width:
+        text = text[:-1]
+    return text + "…"
+
+
+def _ink(colour: tuple) -> tuple:
+    """Dark text on light colours, white text on dark ones."""
+    red, green, blue = colour[:3]
+    return DARK_INK if 0.299 * red + 0.587 * green + 0.114 * blue > 150 else TILE_TEXT
+
+
+@_logged(lambda thumbnail, facts: f"file preview ({len(facts)} facts)")
+def file_preview(thumbnail: bytes, facts: list[tuple[str, str]]) -> bytes | None:
+    """A G-code file's preview, big on the left, with its facts (label, value) as tiles in two columns on
+    the right: Discord only places a section's thumbnail on the right, and small."""
+    try:
+        preview = Image.open(BytesIO(thumbnail)).convert("RGBA")
+    except Exception:  # noqa: BLE001 - Pillow raises many kinds of errors for broken images
+        return None
+    scale, side, gap = 2, 300, 12
+    facts = facts[:8]
+    rows = max(1, ceil(len(facts) / 2))
+    column = (CARD_WIDTH - side - 2 * gap) // 2
+    row_height = (side - gap * (rows - 1)) / rows
+    image = Image.new("RGBA", (CARD_WIDTH * scale, side * scale), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(image)
+
+    draw.rounded_rectangle([0, 0, side * scale - 1, side * scale - 1], radius=TILE_RADIUS * scale, fill=TILE)
+    inner = (side - 24) * scale
+    factor = inner / max(preview.width, preview.height)
+    preview = preview.resize((max(1, round(preview.width * factor)), max(1, round(preview.height * factor))),
+                             Image.Resampling.LANCZOS)
+    image.alpha_composite(preview, ((side * scale - preview.width) // 2, (side * scale - preview.height) // 2))
+
+    label_font, value_font = _font(18 * scale), _font(27 * scale)
+    for index, (label, value) in enumerate(facts):
+        x = side + gap + (index % 2) * (column + gap)
+        y = (index // 2) * (row_height + gap)
+        draw.rounded_rectangle([x * scale, y * scale, (x + column) * scale - 1, (y + row_height) * scale - 1],
+                               radius=TILE_RADIUS * scale, fill=TILE)
+        top = y + (row_height - 52) / 2
+        width = (column - 32) * scale
+        draw.text(((x + 16) * scale, top * scale), _fit(draw, label.upper(), label_font, width),
+                  font=label_font, fill=TILE_LABEL)
+        draw.text(((x + 16) * scale, (top + 22) * scale), _fit(draw, value, value_font, width),
+                  font=value_font, fill=TILE_TEXT, stroke_width=1, stroke_fill=TILE_TEXT)
+    return _png(image)
+
+
+@_logged(lambda tools: f"filament tiles ({len(tools)} tools)")
+def filament_tiles(tools: list[dict]) -> bytes | None:
+    """Moondash's tool tiles: one per tool of the file in the file's colour with its material and weight,
+    and a band below in the colour of the AFC lane it is mapped to.
+
+    Each tool is a dict with `name`, `colour`, `detail` and, with AFC, `lane`, `lane_colour` and
+    `lane_detail` (a lane of None: no lane is mapped, the band stays grey with a dash)."""
+    if not tools:
+        return None
+    scale, gap, per_row = 2, 12, 4
+    banded = any("lane" in tool for tool in tools)
+    width = (CARD_WIDTH - gap * (per_row - 1)) / per_row
+    height = 150 if banded else 96
+    rows = ceil(len(tools) / per_row)
+    image = Image.new("RGBA", (CARD_WIDTH * scale, round((rows * height + (rows - 1) * gap) * scale)), (0, 0, 0, 0))
+    name_font, detail_font = _font(30 * scale), _font(18 * scale)
+    for index, tool in enumerate(tools):
+        x = (index % per_row) * (width + gap)
+        y = (index // per_row) * (height + gap)
+        tile = Image.new("RGBA", (round(width * scale), round(height * scale)), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(tile)
+        colour = rgba(tool["colour"]) if tool.get("colour") else TILE
+        draw.rounded_rectangle([0, 0, tile.width - 1, tile.height - 1], radius=TILE_RADIUS * scale, fill=colour)
+        ink = _ink(colour)
+        inner = (width - 28) * scale
+        draw.text((14 * scale, 12 * scale), _fit(draw, tool["name"], name_font, inner), font=name_font, fill=ink,
+                  stroke_width=1, stroke_fill=ink)
+        draw.text((14 * scale, 50 * scale), _fit(draw, tool.get("detail", ""), detail_font, inner), font=detail_font,
+                  fill=ink)
+        if banded:
+            band_top = (height - 56) * scale
+            lane_colour = rgba(tool["lane_colour"]) if tool.get("lane") and tool.get("lane_colour") else TILE
+            band = Image.new("RGBA", tile.size, (0, 0, 0, 0))
+            band_draw = ImageDraw.Draw(band)
+            band_draw.rounded_rectangle([0, 0, tile.width - 1, tile.height - 1], radius=TILE_RADIUS * scale,
+                                        fill=lane_colour)
+            mask = Image.new("L", tile.size, 0)
+            ImageDraw.Draw(mask).rectangle([0, band_top, tile.width, tile.height], fill=255)
+            tile.paste(band, (0, 0), mask)
+            if lane_colour[:3] == colour[:3]:  # same colour as the tool: a thin line between them
+                draw.line([(0, band_top), (tile.width, band_top)], fill=(*_ink(colour)[:3], 70), width=scale)
+            band_ink = _ink(lane_colour)
+            draw.text((14 * scale, band_top + 6 * scale), _fit(draw, tool.get("lane") or "—", detail_font, inner),
+                      font=detail_font, fill=band_ink, stroke_width=1, stroke_fill=band_ink)
+            draw.text((14 * scale, band_top + 30 * scale), _fit(draw, tool.get("lane_detail", ""), detail_font, inner),
+                      font=detail_font, fill=band_ink)
+        # A faint outline, so white and black filament keep their edge on Discord's light and dark theme.
+        draw.rounded_rectangle([0, 0, tile.width - 1, tile.height - 1], radius=TILE_RADIUS * scale,
+                               outline=(128, 128, 128, 110), width=scale)
+        image.alpha_composite(tile, (round(x * scale), round(y * scale)))
+    return _png(image)

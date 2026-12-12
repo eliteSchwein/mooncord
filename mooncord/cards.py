@@ -16,6 +16,7 @@ import time
 import discord
 from discord import ui
 
+from . import filament, graphs
 from .config import ASSETS_DIR, get_bool, get_list, section
 from .locale import Locale, icon, lookup, render
 from .temps import temperature_fields, temperature_rows
@@ -133,6 +134,53 @@ def _colour(value: str) -> discord.Colour | None:
     return None
 
 
+def file_size(size: object) -> str:
+    if not isinstance(size, (int, float)) or isinstance(size, bool):
+        return ""
+    for unit, factor in (("GB", 1024**3), ("MB", 1024**2), ("KB", 1024)):
+        if size >= factor:
+            return f"{size / factor:.1f} {unit}"
+    return f"{int(size)} B"
+
+
+def file_summary(context: dict) -> str:
+    """`🕑 19m 1s · ⚖️ 8.0 g · 📏 3.20 m · ↕️ 8.65 mm · 🔥 260/105 °C · 🔪 OrcaSlicer 2.5.2` for a G-code file."""
+    return " · ".join(f"{icon} {discord.utils.escape_markdown(value)}" for _, icon, value in file_facts(context))
+
+
+def file_facts(context: dict, file: bool = False) -> list[tuple[str, str, str]]:
+    """The facts of a G-code file as (locale field, icon, value); `file` adds the size and the upload date."""
+    def number(key: str) -> float | None:
+        value = context.get(key)
+        return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0 else None
+
+    facts = []
+    if context.get("estimated_time") and context["estimated_time"] != "N/A":
+        facts.append(("print_time", "🕑", str(context["estimated_time"])))
+    if number("filament_weight_total"):
+        facts.append(("weight", "⚖️", filament.grams(number("filament_weight_total"))))
+    if number("filament_total"):
+        facts.append(("length", "📏", f"{number('filament_total') / 1000:.2f} m"))
+    if number("object_height"):
+        facts.append(("height", "↕️", f"{number('object_height'):g} mm"))
+    if number("first_layer_extr_temp"):
+        bed = f"/{number('first_layer_bed_temp'):g}" if number("first_layer_bed_temp") else ""
+        facts.append(("first_layer", "🔥", f"{number('first_layer_extr_temp'):g}{bed} °C"))
+    if context.get("slicer"):
+        facts.append(("slicer", "🔪", " ".join(str(context[key]) for key in ("slicer", "slicer_version") if context.get(key))))
+    if file and number("size"):
+        facts.append(("size", "💾", file_size(context["size"])))
+    if file and number("modified"):
+        facts.append(("uploaded", "📅", time.strftime("%Y-%m-%d", time.localtime(number("modified")))))
+    return facts
+
+
+def _hex(colour: object) -> str | None:
+    """`#RRGGBB` for a valid colour, None otherwise."""
+    match = filament.HEX.fullmatch(str(colour or "").strip())
+    return f"#{match.group(1)}" if match else None
+
+
 def _is_select(row: ui.ActionRow) -> bool:
     return any(isinstance(item, ui.Select) for item in row.children)
 
@@ -174,6 +222,8 @@ class CardRenderer:
 
         accent = _colour(colour or self.text(config.get("color", ""), context))
         container = ui.Container(accent_colour=accent)
+        if str(config.get("thumbnail", "")).lower() == "false":
+            thumbnail = None
 
         author = self.text(config.get("author"), context)
         if author and author != "N/A":
@@ -185,6 +235,7 @@ class CardRenderer:
         heading = f"## {title}" + (f"\n{description}" if description else "")
         footer = self.text(config.get("footer") or strings.get("footer"), context)
         paginated = bool(re.fullmatch(r"\d+/\d+", str(context.get("pages", ""))))
+        beside_thumbnail: tuple[str, bytes] | None = None
         if footer and paginated:
             # Paginated: the page counter goes to the top right, where a thumbnail would be.
             container.add_item(ui.Section(ui.TextDisplay(heading[:TEXT_LIMIT]), accessory=ui.Button(
@@ -192,6 +243,21 @@ class CardRenderer:
                 style=discord.ButtonStyle.secondary,
             )))
             footer = ""
+        elif thumbnail is not None and get_bool(config, "file_preview") and (preview := self._file_preview(thumbnail, context)):
+            # The preview big on the left with the file's facts beside it, drawn as one image.
+            files.append(preview)
+            container.add_item(ui.TextDisplay(heading[:TEXT_LIMIT]))
+            container.add_item(ui.MediaGallery(discord.MediaGalleryItem(media=f"attachment://{preview[0]}")))
+        elif thumbnail is not None and get_bool(config, "thumbnail_beside"):
+            # The preview beside the first field group (Discord puts a section's thumbnail on the right).
+            files.append(thumbnail)
+            beside_thumbnail = thumbnail
+            container.add_item(ui.TextDisplay(heading[:TEXT_LIMIT]))
+        elif thumbnail is not None and get_bool(config, "large_thumbnail"):
+            # The preview big, below the heading, like moondash's print dialog.
+            files.append(thumbnail)
+            container.add_item(ui.TextDisplay(heading[:TEXT_LIMIT]))
+            container.add_item(ui.MediaGallery(discord.MediaGalleryItem(media=f"attachment://{thumbnail[0]}")))
         elif thumbnail is not None:
             files.append(thumbnail)
             container.add_item(ui.Section(
@@ -199,6 +265,9 @@ class CardRenderer:
             ))
         else:
             container.add_item(ui.TextDisplay(heading[:TEXT_LIMIT]))
+
+        if get_bool(config, "filament_tiles"):
+            self._filament_tiles(container, files, context)
 
         if gallery:  # images side by side, right below the heading
             files.extend(gallery)
@@ -232,6 +301,8 @@ class CardRenderer:
         if config.get("fields_style") == "code":  # the configured fields as an aligned code block
             blocks[0] = CodeBlock(blocks[0])
         blocks = [block for block in blocks if block]
+        if beside_thumbnail is not None and not blocks:
+            blocks = [LineBlock([("\u200b", "")])]
         # `image_position: side` puts the image beside the last field group (a legend) instead of below.
         beside = image is not None and bool(blocks) and config.get("image_position") == "side"
         for index, block in enumerate(blocks):
@@ -243,12 +314,20 @@ class CardRenderer:
                 text = "\n".join(f"{name}  {value}" if value else name for name, value in block)
             else:
                 text = fields_view(block)
-            if beside and index == len(blocks) - 1:
+            if beside_thumbnail is not None and index == 0:
+                container.add_item(ui.Section(
+                    ui.TextDisplay(text[:TEXT_LIMIT]), accessory=ui.Thumbnail(media=f"attachment://{beside_thumbnail[0]}")
+                ))
+            elif beside and index == len(blocks) - 1:
                 container.add_item(ui.Section(
                     ui.TextDisplay(text[:TEXT_LIMIT]), accessory=ui.Thumbnail(media=f"attachment://{image[0]}")
                 ))
             else:
                 container.add_item(ui.TextDisplay(text[:TEXT_LIMIT]))
+
+        lane_select = config.get("lane_selects", "")
+        if lane_select and buttons:
+            self._lane_selects(container, lane_select, context)
 
         if image is not None:
             files.append(image)
@@ -268,9 +347,11 @@ class CardRenderer:
                 # (none on the sensor card, which needs every component it can get).
                 if not sensor_select:
                     container.add_item(ui.Separator(visible=paginated, spacing=discord.SeparatorSpacing.small))
+                row_dividers = bool(get_list(config, "button_rows"))
                 for index, row in enumerate(components):
-                    # A thin divider between the action buttons and the select menu below them.
-                    if index and _is_select(row) and not _is_select(components[index - 1]):
+                    # A thin divider between the action buttons and the select menu below them
+                    # (between every row with `button_rows`).
+                    if index and (row_dividers or _is_select(row) and not _is_select(components[index - 1])):
                         container.add_item(ui.Separator(spacing=discord.SeparatorSpacing.small))
                     container.add_item(row)
 
@@ -282,6 +363,70 @@ class CardRenderer:
         view.add_item(container)
         activity = self.text(strings.get("activity"), context)
         return Card(view, files, activity)
+
+    def _file_preview(self, thumbnail: tuple[str, bytes], context: dict) -> tuple[str, bytes] | None:
+        facts = [(self.locale.text(f"embeds.fields.{key}", key.replace("_", " ").title()), value)
+                 for key, _, value in file_facts(context, file=True)]
+        data = graphs.file_preview(thumbnail[1], facts)
+        return ("preview.png", data) if data else None
+
+    def _filament_tiles(self, container: ui.Container, files: list, context: dict) -> None:
+        """The file's tools as moondash's tiles (with the AFC lane each is mapped to), then any warnings."""
+        state = context.get("state", {})
+        matches = filament.tool_matches(context, state, self.locale)
+        tools = []
+        for match in matches:
+            tool = {"name": match["tool"], "colour": _hex(match["colour"]),
+                    "detail": " · ".join(part for part in (match["material"], filament.grams(match["weight"])) if part)}
+            if match["afc"]:
+                lane = match["lane_state"] or {}
+                tool.update(lane=match["lane"], lane_colour=_hex(lane.get("color")),
+                            lane_detail=filament.lane_details(lane, self.locale) if match["lane"] else "")
+            tools.append(tool)
+        data = graphs.filament_tiles(tools)
+        if not data:
+            return
+        files.append(("filament.png", data))
+        container.add_item(ui.MediaGallery(discord.MediaGalleryItem(media="attachment://filament.png")))
+        notes = [f"-# ⚠️ **{match['tool']}** {' · '.join(match['warnings'])}" for match in matches if match["warnings"]]
+        loaded = filament.loaded_lane(state) if filament.afc_present(state) else None
+        if loaded:
+            notes.append(f"-# 🧵 {self.locale.text('embeds.fields.in_toolhead', 'In the toolhead')}: **{loaded}**")
+        if notes:
+            container.add_item(ui.TextDisplay("\n".join(notes)[:TEXT_LIMIT]))
+
+    def _lane_selects(self, container: ui.Container, name: str, context: dict) -> None:
+        """With AFC: one select per tool of the file to map it to another lane, as moondash's print dialog does."""
+        state = context.get("state", {})
+        if not filament.afc_present(state):
+            return
+        lanes = filament.afc_lanes(state)
+        strings = self.locale.get(f"selections.{name}", {})
+        strings = strings if isinstance(strings, dict) else {}
+        # The description says what is in the lane and which tools it has now (choosing it swaps the maps).
+        options = [
+            discord.SelectOption(label=lane_name[:100], value=lane_name[:100],
+                                 emoji=filament.circle(lane.get("color")) if filament.has_filament(lane) else "➖",
+                                 description=" · ".join(part for part in (
+                                     filament.lane_details(lane, self.locale), ", ".join(dict.fromkeys(filament.lane_maps(lane))),
+                                 ) if part)[:100] or None)
+            for lane_name, lane in list(lanes.items())[:25]
+        ]
+        tools = filament.file_tools(context)
+        if not options or not tools:
+            return
+        container.add_item(ui.Separator(visible=False, spacing=discord.SeparatorSpacing.small))
+        for tool in tools[:8]:
+            current = filament.mapped_lane(tool["tool"], lanes)
+            # The tool in every label: once a lane is chosen, the select shows that label instead of the placeholder.
+            choices = [discord.SelectOption(label=f"{tool['tool']} → {option.label}"[:100], value=option.value,
+                                            emoji=option.emoji,
+                                            description=option.description, default=option.value == current)
+                       for option in options]
+            placeholder = self.text(strings.get("label"), {**context, "tool": tool["tool"]}) or tool["tool"]
+            container.add_item(ui.ActionRow(ui.Select(
+                custom_id=custom_id(SELECT_PREFIX, name, tool["tool"]), placeholder=placeholder[:150], options=choices,
+            )))
 
     def _sensor_sections(
         self, container: ui.Container, select: str, context: dict, items: list, default: str | None,
@@ -370,6 +515,25 @@ class CardRenderer:
             return rows
         if name in {"versions", "updates"}:
             return self.software(name, context)
+        if name == "file_details":
+            return LineBlock((f"{icon} {discord.utils.escape_markdown(value)}", "") for _, icon, value in file_facts(context, file=True))
+        if name == "file_summary":
+            return LineBlock([(file_summary(context), "")]) if file_summary(context) else LineBlock()
+        if name == "filament":
+            rows = filament.tool_rows(context, state, self.locale)
+            if not rows:
+                return LineBlock()
+            heading = f"🧵 **{self.locale.text('embeds.fields.filament', 'Filament')}**"
+            loaded = filament.loaded_lane(state) if filament.afc_present(state) else None
+            if loaded:
+                heading += f"\n-# {self.locale.text('embeds.fields.in_toolhead', 'In the toolhead')}: {loaded}"
+            return LineBlock([(heading, "")] + [(row, "") for row in rows])
+        if name == "active_filament":
+            loaded = filament.loaded_lane(state) if filament.afc_present(state) else None
+            lanes = filament.afc_lanes(state) if loaded else {}
+            if loaded not in lanes:
+                return LineBlock()
+            return LineBlock([(f"🧵 {filament.lane_text(loaded, lanes[loaded])}", "")])
         return []
 
     def software(self, name: str, context: dict) -> LineBlock:
@@ -417,14 +581,17 @@ class CardRenderer:
         self, config: dict, context: dict, selects: dict[str, list], defaults: dict[str, str], state: str = "",
     ) -> list[ui.ActionRow]:
         rows: list[ui.ActionRow] = []
-        buttons = [self.button(name, context, state) for name in get_list(config, "buttons")]
-        buttons = [button for button in buttons if button is not None]
         try:
             per_row = max(1, min(5, int(config.get("buttons_per_row") or 5)))
         except ValueError:
             per_row = 5
-        for offset in range(0, len(buttons), per_row):
-            rows.append(ui.ActionRow(*buttons[offset : offset + per_row]))
+        # `button_rows` gives each row its buttons (`- a, b`); otherwise `buttons`, `buttons_per_row` to a row.
+        groups = [[name.strip() for name in line.split(",") if name.strip()] for line in get_list(config, "button_rows")]
+        for group in groups or [get_list(config, "buttons")]:
+            buttons = [self.button(name, context, state) for name in group]
+            buttons = [button for button in buttons if button is not None]
+            for offset in range(0, len(buttons), per_row):
+                rows.append(ui.ActionRow(*buttons[offset : offset + per_row]))
         for name in [] if get_bool(config, "entry_buttons") else get_list(config, "select_menus"):
             if name == config.get("sensor_buttons"):
                 continue  # already beside each sensor

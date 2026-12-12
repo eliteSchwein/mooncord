@@ -73,10 +73,6 @@
         "exclude_detail": {
             "title": "Wil je het object uitsluiten?"
         },
-        "fileinfo": {
-            "title": "Bestandsinformatie",
-            "description": "Print tijd: ${estimated_time}\nSlicer: ${slicer}\nSlicer versie: ${slicer_version}\nHoogte: ${object_height}mm"
-        },
         "gcode_files": {
             "title": "Gcode bestanden",
             "footer": "Pagina ${pages}"
@@ -111,8 +107,7 @@
             "title": "Notificatie"
         },
         "printjob_start_request": {
-            "title": "Start printopdracht?",
-            "description": "Print tijd: ${estimated_time}\nSlicer: ${slicer}\nSlicer versie: ${slicer_version}\nHoogte: ${object_height}mm"
+            "title": "Start printopdracht?"
         },
         "printjob_cancel_request": {
             "title": "Breek printopdracht af?"
@@ -285,7 +280,18 @@
             "invalid": "Ongeldig",
             "z_offset": "Z-offset",
             "pressure_advance": "Pressure Advance",
-            "smooth_time": "Afvlakkingstijd"
+            "smooth_time": "Afvlakkingstijd",
+            "filament": "Filament",
+            "no_lane": "Aan deze tool is geen baan gekoppeld",
+            "lane_empty": "De baan is leeg",
+            "material_mismatch": "${material} in plaats van ${needed}",
+            "not_enough_filament": "Nog maar ${weight} over",
+            "in_toolhead": "In de printkop",
+            "weight": "Gewicht",
+            "length": "Lengte",
+            "first_layer": "Eerste laag",
+            "size": "Grootte",
+            "uploaded": "Geüpload"
         },
         "list_files": {
             "title": "Printbestanden",
@@ -300,6 +306,9 @@
         },
         "tune": {
             "title": "Afstellen"
+        },
+        "printjob_afc_map": {
+            "title": "Baantoewijzing"
         }
     },
     "messages": {
@@ -562,6 +571,12 @@
         },
         "update_system": {
             "label": "Bijwerken"
+        },
+        "afc_map": {
+            "label": "Banen"
+        },
+        "afc_map_done": {
+            "label": "Klaar"
         }
     },
     "selections": {
@@ -590,7 +605,7 @@
             "option_description": "Klik om te downloaden"
         },
         "printlist_view_printjob": {
-            "button": "Bekijken",
+            "button": "Printen",
             "label": "Selecteer een bestand...",
             "option_label": "${data.path}",
             "option_description": "Klik voor meer details"
@@ -635,6 +650,9 @@
                     "value": "update"
                 }
             ]
+        },
+        "afc_map": {
+            "label": "Baan voor ${tool}"
         }
     },
     "commands": {

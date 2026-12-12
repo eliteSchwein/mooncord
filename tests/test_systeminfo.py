@@ -18,7 +18,10 @@ MOONRAKER = {
 }
 
 
-def test_every_page_renders(sections):
+def test_every_page_renders(sections, monkeypatch):
+    import mooncord.cards
+    monkeypatch.setattr(mooncord.cards.time, "time", lambda: 1_800_000_000)  # the same timestamp on every card
+
     async def scenario():
         service, connection, _ = make_service(sections)
 
