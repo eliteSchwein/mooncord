@@ -535,3 +535,49 @@ def _walk_payload(payload):
     if isinstance(payload, list):
         for value in payload:
             yield from _walk_payload(value)
+
+
+def test_gcode_list_browses_folders(sections):
+    async def scenario():
+        router, service, _ = make(sections)
+        await service.cache.refresh()
+        long = "a_very_long_folder_name_for_the_custom_id/and_deeper_still"
+        service.cache.files["gcode_files"] = [
+            {"path": "top.gcode", "modified": 9}, {"path": "parts/clip.gcode", "modified": 8},
+            {"path": "parts/small/pin.gcode", "modified": 7}, {"path": f"{long}/deep.gcode", "modified": 6},
+            {"path": "Archive/old.gcode", "modified": 5},
+        ]
+        root = await router.pages.page("gcode_files")
+        text = all_texts(root.view)
+        # folders first, by name, with how many files they hold; then the files
+        assert text.index("📁 **a\\_very") < text.index("📁 **Archive**") < text.index("📁 **parts**") < text.index("**top.gcode**")
+        assert "📁 **parts**\n-# 2 files" in text
+        ids = list(custom_ids(root.view.to_components()))
+        assert router.pages.folders("gcode_files")[1] == "a_very_long_folder_name_for_the_custom_id"
+        assert "mooncord:button:printlist_folder_up|gcode_files:1" not in ids  # nothing above the root
+        assert "mooncord:button:printlist_open_folder|gcode_files/#1:0" in ids  # too long for the custom ID
+        assert all(len(value) <= 100 for value in ids)
+
+        open_parts = Interaction("mooncord:button:printlist_open_folder|gcode_files/parts:0", Message(root))
+        await router.dispatch(open_parts)
+        parts = open_parts.edits[-1]["view"]
+        text = all_texts(parts)
+        assert "📂 `parts`" in text and "📁 **small**" in text and "**clip.gcode**" in text and "top.gcode" not in text
+        ids = list(custom_ids(parts.to_components()))
+        assert "mooncord:button:printlist_folder_up|gcode_files/parts:1" in ids
+        assert "mooncord:select:printlist_view_printjob|parts/clip.gcode" in ids  # the full path to print
+
+        open_small = Interaction("mooncord:button:printlist_open_folder|gcode_files/parts/small:0", Message(root))
+        await router.dispatch(open_small)
+        up = Interaction("mooncord:button:printlist_folder_up|gcode_files/parts/small:1", Message(root))
+        await router.dispatch(up)
+        assert "📂 `parts`" in all_texts(up.edits[-1]["view"])
+
+        deep = Interaction("mooncord:button:printlist_open_folder|gcode_files/#2:0", Message(root))
+        await router.dispatch(deep)
+        assert "**deep.gcode**" in all_texts(deep.edits[-1]["view"])
+        back = Interaction("mooncord:button:printlist_folder_up|gcode_files/#2:1", Message(root))
+        await router.dispatch(back)
+        assert f"📂 `{long.split('/')[0]}`" in all_texts(back.edits[-1]["view"])
+
+    asyncio.run(scenario())

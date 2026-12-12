@@ -43,6 +43,34 @@ def file_entry(item: dict) -> Entry:
     return Entry(f"**{discord.utils.escape_markdown(str(item.get('path', '')))}**" + (f"\n-# {details}" if details else ""))
 
 
+FOLDER_ID_LIMIT = 50  # a custom ID holds 100 characters: the button name, the folder and the page
+
+
+def split_list(page_id: str) -> tuple[str, str]:
+    """`gcode_files/sub/dir` → (`gcode_files`, `sub/dir`)."""
+    list_id, _, folder = page_id.partition("/")
+    return list_id, folder
+
+
+def folder_listing(files: list, folder: str) -> list:
+    """The subfolders of `folder` (with how many files each holds, sorted by name), then its files
+    (in the order of `files`)."""
+    prefix = f"{folder}/" if folder else ""
+    folders: dict[str, int] = {}
+    entries = []
+    for item in files:
+        if not isinstance(item, dict) or not str(item.get("path", "")).startswith(prefix):
+            continue
+        name, _, rest = str(item["path"])[len(prefix):].partition("/")
+        if rest:
+            folders[name] = folders.get(name, 0) + 1
+        else:
+            entries.append(item)
+    listed = [{"folder": True, "path": f"{prefix}{name}", "name": name, "label": f"📁 {name}", "count": count}
+              for name, count in sorted(folders.items(), key=lambda pair: pair[0].lower())]
+    return listed + entries
+
+
 def parse_page_state(state: str) -> tuple[str, int] | None:
     page_id, _, page = state.rpartition(":")
     if not page_id or not page.isdecimal():
@@ -66,20 +94,66 @@ class Pages:
             return 9
 
     def data(self, page_id: str) -> list:
-        config = section(self.sections, f"embed {page_id}")
-        value = lookup(self.cache.values(), config.get("page_cache_key") or page_id)
+        """The entries of a list; with `folders: true` those of one folder (`gcode_files/<folder>`),
+        its subfolders first, like a file browser."""
+        list_id, token = split_list(page_id)
+        value = self.entries(list_id)
+        if not get_bool(section(self.sections, f"embed {list_id}"), "folders"):
+            return value
+        return folder_listing(value, self.folder_path(list_id, token))
+
+    def entries(self, list_id: str) -> list:
+        """Every entry of a list, folders or not."""
+        config = section(self.sections, f"embed {list_id}")
+        value = lookup(self.cache.values(), config.get("page_cache_key") or list_id)
         return value if isinstance(value, list) else []
 
+    def folders(self, list_id: str) -> list[str]:
+        """Every folder of a list, sorted."""
+        found = set()
+        for item in self.entries(list_id):
+            if isinstance(item, dict):
+                parent = PurePosixPath(str(item.get("path", ""))).parent
+                while str(parent) != ".":
+                    found.add(str(parent))
+                    parent = parent.parent
+        return sorted(found)
+
+    def folder_path(self, list_id: str, token: str) -> str:
+        """A folder from the list id: its path, or `#<index>` for a path too long for a custom ID."""
+        if token.startswith("#") and token[1:].isdecimal():
+            folders = self.folders(list_id)
+            return folders[int(token[1:])] if int(token[1:]) < len(folders) else ""
+        return token
+
+    def folder_id(self, list_id: str, folder: str) -> str:
+        """The list id that opens `folder`."""
+        if not folder or folder == ".":
+            return list_id
+        if len(f"{list_id}/{folder}") <= FOLDER_ID_LIMIT:
+            return f"{list_id}/{folder}"
+        folders = self.folders(list_id)
+        return f"{list_id}/#{folders.index(folder)}" if folder in folders else list_id
+
+    def parent_id(self, page_id: str) -> str:
+        """The list id of the folder above."""
+        list_id, token = split_list(page_id)
+        return self.folder_id(list_id, str(PurePosixPath(self.folder_path(list_id, token)).parent))
+
     async def page(self, page_id: str, current: int = 2, up: bool = False) -> Card | None:
-        """The page after (`up`) or before `current`; `current=2, up=False` is the first page."""
-        config = section(self.sections, f"embed {page_id}")
+        """The page after (`up`) or before `current`; `current=2, up=False` is the first page.
+
+        `page_id` is a list, or with `folders: true` a folder of one: `gcode_files/<folder>`."""
+        list_id, token = split_list(page_id)
+        folder = self.folder_path(list_id, token)
+        config = section(self.sections, f"embed {list_id}")
         await self.cache.ensure(get_list(config, "fetch"))
         embeds = get_list(config, "page_embed_entries")
         # `page_source: history` pages request their entries from Moonraker instead of a cache.
         remote = config.get("page_source") == "history"
         data = [] if remote else self.data(page_id)
         count = self.cache.job_count if remote else len(data)
-        per_page = self.per_page(page_id)
+        per_page = self.per_page(list_id)
         last = ceil(count / per_page) + len(embeds)
         if last == 0:
             return None
@@ -96,16 +170,16 @@ class Pages:
             return None
         start = (page - len(embeds)) * per_page
         raw = await self.cache.jobs_page(start, per_page) if remote else data[start : start + per_page]
-        template = self.status.locale.get(f"pages.{page_id}.entry_label") or "`${data.path}`"
+        template = self.status.locale.get(f"pages.{list_id}.entry_label") or "`${data.path}`"
         base = self.status.renderer.context(self.status.context())
         labels = [render(str(template), {**base, "data": entry}) for entry in raw]
         extra = {
             "pages": pages, "raw_entries": raw, "page_entries": "\n".join(labels),
-            "page_entries_count": len(raw),
+            "page_entries_count": len(raw), "folder": folder,
         }
         options: dict = {"selects": {name: raw for name in get_list(config, "select_menus")}, "state": state}
         if get_bool(config, "entry_thumbnails"):
-            options["entries"] = await self.graph_entries(page_id, raw)
+            options["entries"] = await self.graph_entries(list_id, raw)
             options["description"] = ""
         elif get_bool(config, "entry_details"):
             options["entries"] = [file_entry(item) for item in raw if isinstance(item, dict)]
@@ -114,12 +188,17 @@ class Pages:
             entries = options.get("entries") or [Entry(label) for label in labels]
             selects = get_list(config, "select_menus")
             for offset, (entry, item) in enumerate(zip(entries, raw)):
-                if selects and isinstance(item, dict):
+                if isinstance(item, dict) and item.get("folder"):
+                    entry.button = self.status.renderer.button(
+                        "printlist_open_folder", base, page_state(self.folder_id(list_id, item["path"]), 0))
+                elif selects and isinstance(item, dict):
                     entry.button = self.status.renderer.entry_button(
                         selects[0], item, entry_state(page_id, start + offset, item), base)
             options["entries"] = entries
             options["description"] = ""
-        return await self.status.card(page_id, extra, **options)
+        if folder:
+            options["description"] = f"📂 `{folder}`"
+        return await self.status.card(list_id, extra, **options)
 
     async def graph_entries(self, page_id: str, raw: list) -> list[Entry]:
         async def entry(index: int, item: dict) -> Entry:
@@ -127,6 +206,12 @@ class Pages:
                 return await self.history_entry(index, item)
             path = str(item.get("path", ""))
             name = discord.utils.escape_markdown(path)
+            if item.get("folder"):
+                files = self.status.locale.text("embeds.fields.files", "${count} files", count=item["count"])
+                return Entry(f"📁 **{discord.utils.escape_markdown(item['name'])}**\n-# {files}",
+                             (f"entry{index}.png", self.status.job.asset("printlist.png")[1]))
+            if page_id == "gcode_files":  # in a folder: just the name
+                name = discord.utils.escape_markdown(PurePosixPath(path).name)
             if page_id == "timelapse_files":
                 thumbnail = await self.status.job.timelapse_thumbnail(path)
                 return Entry(f"**{name}**", (f"entry{index}{PurePosixPath(thumbnail[0]).suffix}", thumbnail[1]))

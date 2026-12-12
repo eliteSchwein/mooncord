@@ -288,7 +288,8 @@
             "length": "Length",
             "first_layer": "First Layer",
             "size": "Size",
-            "uploaded": "Uploaded"
+            "uploaded": "Uploaded",
+            "files": "${count} files"
         },
         "systeminfo_services": {
             "title": "Services"
@@ -564,6 +565,12 @@
         },
         "afc_map_done": {
             "label": "Done"
+        },
+        "printlist_open_folder": {
+            "label": "Open"
+        },
+        "printlist_folder_up": {
+            "label": "Up"
         }
     },
     "selections": {

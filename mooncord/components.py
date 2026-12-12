@@ -430,13 +430,15 @@ class ComponentRouter:
         return True
 
     async def _page(self, action: Action) -> bool:
-        if not {"page_up", "page_down"} & set(action.functions):
+        if not {"page_up", "page_down", "folder_up"} & set(action.functions):
             return False
         parsed = parse_page_state(action.state)
         if parsed is None:
             return False
         page_id, current = parsed
-        card = await self.pages.page(page_id, current, up="page_up" in action.functions)
+        if "folder_up" in action.functions:  # the first page of the folder above
+            page_id, current = self.pages.parent_id(page_id), 0
+        card = await self.pages.page(page_id, current, up=bool({"page_up", "folder_up"} & set(action.functions)))
         if card is None:
             await action.interaction.followup.send(self.answer("messages.errors.no_entries", action.interaction.user))
             return True

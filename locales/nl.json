@@ -291,7 +291,8 @@
             "length": "Lengte",
             "first_layer": "Eerste laag",
             "size": "Grootte",
-            "uploaded": "Geüpload"
+            "uploaded": "Geüpload",
+            "files": "${count} bestanden"
         },
         "list_files": {
             "title": "Printbestanden",
@@ -577,6 +578,12 @@
         },
         "afc_map_done": {
             "label": "Klaar"
+        },
+        "printlist_open_folder": {
+            "label": "Openen"
+        },
+        "printlist_folder_up": {
+            "label": "Omhoog"
         }
     },
     "selections": {

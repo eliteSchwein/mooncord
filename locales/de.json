@@ -291,7 +291,8 @@
             "length": "Länge",
             "first_layer": "Erste Schicht",
             "size": "Größe",
-            "uploaded": "Hochgeladen"
+            "uploaded": "Hochgeladen",
+            "files": "${count} Dateien"
         },
         "systeminfo_services": {
             "title": "Dienste"
@@ -572,6 +573,12 @@
         },
         "afc_map_done": {
             "label": "Fertig"
+        },
+        "printlist_open_folder": {
+            "label": "Öffnen"
+        },
+        "printlist_folder_up": {
+            "label": "Hoch"
         }
     },
     "selections": {
