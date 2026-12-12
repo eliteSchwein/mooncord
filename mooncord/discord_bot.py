@@ -12,10 +12,11 @@ from discord import app_commands
 
 from . import __version__
 from .autocomplete import Suggestions
+from . import settings_page, web_api
 from .cards import CardRenderer, load_theme
 from .commands import Commands
 from .components import ComponentRouter, submitted_values
-from .config import get_bool, get_float, section
+from .config import MooncordConfig, get_bool, get_float, section
 from .connection import CONNECTED, SUBSCRIBED, MoonrakerConnection
 from .console import Console
 from .database import MooncordDatabase, ids
@@ -32,6 +33,17 @@ from .threads import LoopThread
 from .timelapse import stop_media_thread
 
 INVITE_PERMISSIONS = 3422944320
+CONFIG_POLL = 2  # seconds between looks at mooncord.cfg, for edits by hand
+# What a reload cannot change: these are only read when Mooncord starts.
+RESTART_SETTINGS = {
+    ("connection", "bot_token"): "Bot token",
+    ("connection", "moonraker_url"): "Moonraker URL",
+    ("connection", "moonraker_socket_url"): "WebSocket URL",
+    ("connection", "moonraker_token"): "API key",
+    ("language", "commands"): "Command language",
+    ("logger", "disable_file"): "Log file",
+    ("logger", "path"): "Log folder",
+}
 
 logger = logging.getLogger(__name__)
 
@@ -70,7 +82,7 @@ def log_interaction(interaction: discord.Interaction) -> None:
 class StatusBot(discord.Client):
     def __init__(
         self, token: str, moonraker: MoonrakerClient, sections: dict, setup_user: str | None = None,
-        moonraker_thread: LoopThread | None = None,
+        moonraker_thread: LoopThread | None = None, config_dir: Path | None = None,
     ) -> None:
         intents = discord.Intents(
             guilds=True, guild_messages=True, dm_messages=True, guild_reactions=True, dm_reactions=True,
@@ -80,6 +92,10 @@ class StatusBot(discord.Client):
         self.setup_user = setup_user.lower() if setup_user and "#" not in setup_user else setup_user
         self.moonraker = moonraker
         self.sections = sections
+        self.config_file = Path(config_dir).expanduser() / "mooncord.cfg" if config_dir is not None else None
+        self._config_mtime = self._mtime()
+        self._config_lock = asyncio.Lock()
+        self._api: asyncio.AbstractServer | None = None
         self.database = MooncordDatabase(moonraker)
         self.permissions = Permissions(self.database, sections)
         self.locale = Locale(sections)
@@ -145,6 +161,9 @@ class StatusBot(discord.Client):
             self._keep(asyncio.create_task(self.connection.run()))
         logger.info("Register the scheduler...")
         self._keep(asyncio.create_task(self.status_service.run_scheduler(), name="scheduler"))
+        if self.config_file is not None:
+            self._api = await web_api.serve(self.config_file, self)
+            self._keep(asyncio.create_task(self._watch_config(), name="config watch"))
         logger.info("Connect to Discord...")
 
     def _keep(self, task: asyncio.Task) -> None:
@@ -184,11 +203,108 @@ class StatusBot(discord.Client):
             logger.error("Background task stopped", exc_info=task.exception())
 
     async def close(self) -> None:
+        if self._api is not None:
+            self._api.close()
         if self._moonraker_run is not None:
             self._moonraker_run.cancel()  # stops the socket in the moonraker thread
         for task in list(self._background):
             task.cancel()
         await super().close()
+
+    # -- the settings page and hot reload --------------------------------------------------------------
+
+    def info(self) -> dict:
+        """For the settings page: is the bot there, as whom, and its invite."""
+        return {
+            "online": True, "version": __version__, "discord": self._discord_ready,
+            "user": str(self.user) if self.user else "", "guilds": len(self.guilds),
+            "moonraker": self.connection.connected.is_set(),
+            "invite_url": self.invite_url if self.application_id else "",
+        }
+
+    async def macros(self) -> list[str]:
+        try:
+            listed = await self.connection.call("printer.objects.list", timeout=5)
+        except (MoonrakerError, asyncio.TimeoutError, ConnectionError):
+            return []
+        return settings_page.macro_names(listed.get("objects") if isinstance(listed, dict) else [])
+
+    async def controllers(self) -> list[dict]:
+        """The controllers with their Discord names, as far as Discord tells them."""
+        result = []
+        for user_id in sorted(ids(self.database.data["permissions"].get("controllers"))):
+            user = self.get_user(int(user_id)) if user_id.isdigit() else None
+            if user is None and user_id.isdigit() and self.is_ready():
+                try:
+                    user = await self.fetch_user(int(user_id))
+                except discord.HTTPException:
+                    user = None
+            result.append({"id": user_id, "name": (user.global_name or user.name) if user else ""})
+        return result
+
+    async def set_controllers(self, edit) -> list[dict]:
+        def change(data: dict) -> str:
+            data["permissions"]["controllers"] = edit(list(data["permissions"].get("controllers") or []))
+            return ""
+
+        await self.database.change(change)
+        notice(logger, "Controllers changed on the settings page: %s",
+               ", ".join(self.database.data["permissions"]["controllers"]) or "none")
+        return await self.controllers()
+
+    def _mtime(self) -> float | None:
+        try:
+            return self.config_file.stat().st_mtime if self.config_file else None
+        except OSError:
+            return None
+
+    async def _watch_config(self) -> None:
+        """Reload when mooncord.cfg changes on disk, like after an edit in Mainsail or Fluidd."""
+        while True:
+            await asyncio.sleep(CONFIG_POLL)
+            mtime = self._mtime()
+            if mtime is None or mtime == self._config_mtime:
+                continue
+            try:
+                applied = await self.reload_config()
+            except ValueError as error:
+                self._config_mtime = mtime  # once per change; the old settings stay in use
+                logger.error("mooncord.cfg changed but cannot be used, keeping the old settings: %s", error)
+                continue
+            if applied["restart"]:
+                logger.warning("mooncord.cfg changed: restart Mooncord for %s", ", ".join(applied["restart"]))
+
+    async def reload_config(self) -> dict:
+        """Read mooncord.cfg again and use it right away. ValueError for a file Mooncord cannot use (the
+        old settings stay); else {"live": True, "restart": [settings that only a restart changes]}."""
+        if self.config_file is None:
+            raise ValueError("Mooncord was started without a config folder")
+        async with self._config_lock:
+            mtime = self._mtime()
+            loop = asyncio.get_running_loop()
+            fresh = (await loop.run_in_executor(None, MooncordConfig.load, self.config_file.parent)).sections
+            restart = [label for (name, key), label in RESTART_SETTINGS.items()
+                       if section(self.sections, name).get(key) != section(fresh, name).get(key)]
+            self.sections.clear()  # the one dict everything holds: they all see the new settings
+            self.sections.update(fresh)
+            self._apply_sections()
+            self._config_mtime = mtime
+        success(logger, "Settings reloaded%s", f" (restart for {', '.join(restart)})" if restart else "")
+        return {"live": True, "restart": restart}
+
+    def _apply_sections(self) -> None:
+        """What was read from the settings when Mooncord started, read again."""
+        sections = self.sections
+        icon_set = section(sections, "message").get("asset", "acryl")
+        self.locale.data = Locale(sections).data
+        service = self.status_service
+        service.renderer.theme = load_theme(icon_set)
+        service.job.icon_set = icon_set
+        service.config = section(sections, "status")
+        service.heaters.config = section(sections, "notifications")
+        service.webcams.snapshot = section(sections, "snapshot")
+        self.connection.retry_interval = max(
+            1.0, get_float(section(sections, "connection"), "moonraker_retry_interval", 2) * 5)
 
     @property
     def invite_url(self) -> str:
@@ -348,7 +464,7 @@ def run_bot(
     logger.info("Start the moonraker and discord threads...")
     moonraker_thread = LoopThread("moonraker").start()
     discord_thread = LoopThread("discord").start()
-    bot = StatusBot(token, moonraker, sections, setup_user, moonraker_thread)
+    bot = StatusBot(token, moonraker, sections, setup_user, moonraker_thread, config_dir)
 
     async def run() -> None:
         async with bot:

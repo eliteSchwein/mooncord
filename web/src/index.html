@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#eef4fb">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0c1420">
+<title>Mooncord settings</title>
+<link rel="icon" href="data:,">
+<!-- Mooncord's page in Moonraker (/server/mooncord). Built from web/src by web/build.mjs: edit those, not dist. -->
+<style>{{style}}</style>
+</head>
+<body>
+<div class="app" data-controller="settings restart setup" data-settings-url-value="/server/mooncord/settings"
+     data-setup-settings-url-value="/server/mooncord/settings" data-setup-info-url-value="/server/mooncord/info"
+     data-setup-controllers-url-value="/server/mooncord/controllers" data-setup-restart-url-value="/machine/services/restart"
+     data-restart-url-value="/machine/services/restart" data-settings-state="loading"
+     data-action="settings:saved->restart#suggest buttons:saved->restart#suggest buttons:toast->settings#showToast access:toast->settings#showToast invite:loaded->restart#configure settings:loaded->setup#check setup:finished->settings#reload">
+  <header class="topbar">
+    <a class="icon-button topbar__return" href="/" aria-label="Back to the printer" title="Back to the printer">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2Z"/></svg>
+    </a>
+    <a class="topbar__brand" href="#discord">
+      <span class="topbar__logo"><img src="{{logo}}" alt="" width="40" height="40"></span>
+      <span>
+        <span class="topbar__name">Mooncord</span>
+        <span class="topbar__sub">Settings</span>
+      </span>
+    </a>
+    <span class="save-state" data-settings-target="status" role="status" aria-live="polite"></span>
+    <button class="button button--outlined topbar__setup" type="button" data-action="setup#open" title="Set Mooncord up step by step">
+      <svg class="button__icon" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M7.5 5.6 10 7 8.6 4.5 10 2 7.5 3.4 5 2l1.4 2.5L5 7l2.5-1.4Zm12 9.8L17 14l1.4 2.5L17 19l2.5-1.4L22 19l-1.4-2.5L22 14l-2.5 1.4ZM22 2l-2.5 1.4L17 2l1.4 2.5L17 7l2.5-1.4L22 7l-1.4-2.5L22 2Zm-7.63 5.29a1 1 0 0 0-1.41 0L1.29 18.96a1 1 0 0 0 0 1.41l2.34 2.34a1 1 0 0 0 1.41 0L16.7 11.05a1 1 0 0 0 0-1.41l-2.33-2.35Zm-1.03 5.49-2.12-2.12 2.44-2.44 2.12 2.12-2.44 2.44Z"/></svg>
+      <span>Setup</span>
+    </button>
+    <button class="button button--tonal topbar__restart" type="button" data-restart-target="button"
+            data-action="restart#restart" title="Restart Mooncord, so saved settings take effect">
+      <svg class="button__icon" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 4V1L8 5l4 4V6a6 6 0 1 1-6 6H4a8 8 0 1 0 8-8Z"/></svg>
+      <span data-restart-target="label">Restart Mooncord</span>
+    </button>
+  </header>
+
+  <div class="layout">
+    <nav class="nav" aria-label="Settings" data-controller="nav" data-settings-target="nav">
+      <a class="nav__link nav__return" href="/" title="Back to Mainsail or Fluidd">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2Z"/></svg>
+        Return
+      </a>
+      <hr class="nav__divider">
+    </nav>
+
+    <main class="content">
+      <p class="notice notice--offline" data-settings-target="offline" role="status" hidden>
+        <strong>Mooncord is not running.</strong> Changes are still saved in mooncord.cfg and used when it starts.
+      </p>
+      <div class="groups" data-settings-target="groups">
+        <div class="card card--loading" aria-hidden="true"><span class="skeleton skeleton--block"></span></div>
+        <div class="card card--loading" aria-hidden="true"><span class="skeleton skeleton--block"></span></div>
+      </div>
+
+      <p class="notice notice--page" data-settings-target="problem" role="alert" hidden></p>
+
+      <footer class="foot">
+        <span data-settings-target="file"></span>
+        <a href="https://github.com/eliteSchwein/mooncord" target="_blank" rel="noopener">GitHub</a>
+      </footer>
+    </main>
+  </div>
+
+  <div class="toast" data-settings-target="toast" data-restart-target="toast" role="status" aria-live="polite" hidden></div>
+</div>
+
+<script>{{script}}</script>
+</body>
+</html>

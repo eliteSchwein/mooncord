@@ -209,6 +209,42 @@ generate_config() {
     sudo chown $(whoami) $MCCONFIGPATH/mooncord.cfg
 }
 
+install_web_page() {
+    # Mooncord's page in Moonraker (/server/mooncord), like Chordata's: Moonraker loads
+    # moonraker/mooncord_web.py from its components folder when moonraker.conf has [mooncord_web].
+    MOONRAKER_DIR="${MOONRAKER_DIR:-/home/$(whoami)/moonraker}"
+    if [ ! -d "$MOONRAKER_DIR/moonraker/components" ];
+    then
+      warn_msg "No Moonraker in $MOONRAKER_DIR: skipped the Mooncord page (set MOONRAKER_DIR)"
+      return
+    fi
+    status_msg "Add the Mooncord page to Moonraker"
+    ln -sfn "$MCPATH/moonraker/mooncord_web.py" "$MOONRAKER_DIR/moonraker/components/mooncord_web.py"
+    # keep Moonraker's git checkout clean, so its updates still work
+    exclude="$MOONRAKER_DIR/.git/info/exclude"
+    if [ -f "$exclude" ] && ! grep -qx "moonraker/components/mooncord_web.py" "$exclude";
+    then
+      echo "moonraker/components/mooncord_web.py" >> "$exclude"
+    fi
+    if [ ! -f "$MCCONFIGPATH/moonraker.conf" ];
+    then
+      warn_msg "No moonraker.conf in $MCCONFIGPATH: add [mooncord_web] to yours for the page"
+    elif ! grep -q '^\[mooncord_web\]' "$MCCONFIGPATH/moonraker.conf";
+    then
+      printf '\n[mooncord_web]\nservice: %s\n' "$MCSERVICENAME" >> "$MCCONFIGPATH/moonraker.conf"
+      ok_msg "Added [mooncord_web] to moonraker.conf"
+    fi
+    # The page's "Restart Mooncord" goes through Moonraker, which only restarts the services listed here.
+    asvc="$(dirname "$MCCONFIGPATH")/moonraker.asvc"
+    if [ -f "$asvc" ] && ! grep -qx "$MCSERVICENAME" "$asvc";
+    then
+      echo "$MCSERVICENAME" >> "$asvc"
+      ok_msg "Added $MCSERVICENAME to moonraker.asvc"
+    fi
+    ok_msg "Restart Moonraker for the Mooncord page: sudo systemctl restart $MCMOONRAKERSERVICE"
+    ok_msg "Then open http://<printer>/server/mooncord"
+}
+
 verify_Controller() {
     ok_msg "Temporary Start MoonCord for the Controller verification"
     "$MCPATH/.venv/bin/mooncord" "$MCCONFIGPATH" setup "$MCCONTROLLER"
@@ -292,6 +328,7 @@ questions
 install_packages
 modify_user
 setup
+install_web_page
 verify_Controller
 install_systemd_service
 start_MoonCord

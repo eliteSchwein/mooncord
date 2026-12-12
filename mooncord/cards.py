@@ -673,7 +673,8 @@ class CardRenderer:
         for path in get_list(config, "required_cache"):
             if not lookup(context, path):
                 return None
-        label = self.text(self.locale.get(f"buttons.{name}.label"), context) or None
+        # Mooncord's buttons have their label in the locale; the user's own can give one in mooncord.cfg.
+        label = self.text(self.locale.get(f"buttons.{name}.label") or config.get("label"), context) or None
         emoji = config.get("emoji") or None
         if label is None and emoji is None:
             label = name.replace("_", " ").title()
@@ -702,5 +703,5 @@ class CardRenderer:
     def label(self, name: str, context: dict | None = None) -> str:
         """A button's emoji and label, the `${button_label}` of messages."""
         config = section(self.sections, f"button {name}")
-        text = self.text(self.locale.get(f"buttons.{name}.label"), context or self.context({}))
+        text = self.text(self.locale.get(f"buttons.{name}.label") or config.get("label"), context or self.context({}))
         return f"{config.get('emoji', '')} {text}".strip()

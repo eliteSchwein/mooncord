@@ -9,3 +9,5 @@ __pycache__/
 .pytest_cache/
 *.egg-info/
 build/
+node_modules/
+web/.dev/

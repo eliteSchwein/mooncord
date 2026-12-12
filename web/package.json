@@ -1,0 +1,14 @@
+{
+  "name": "mooncord-web",
+  "private": true,
+  "description": "Mooncord's page in Moonraker (/server/mooncord), built into one self-contained dist/index.html",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "watch": "node build.mjs --watch"
+  },
+  "devDependencies": {
+    "@hotwired/stimulus": "^3.2.2",
+    "esbuild": "^0.25.0"
+  }
+}
