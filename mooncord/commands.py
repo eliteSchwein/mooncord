@@ -18,6 +18,7 @@ from .locale import Locale, render
 from .moonraker import MoonrakerClient, MoonrakerError
 from .permissions import Permissions
 from .slash import CommandText, localize_parameters
+from .tune import Tune
 
 logger = logging.getLogger(__name__)
 
@@ -92,7 +93,7 @@ class Commands:
             ("execute", "execute", "Send G-code to Klipper", self.execute),
             ("power", "power", "Toggle a Moonraker power device", self.power),
             ("restart", "restart", "Restart a Moonraker service, firmware, or host", self.restart),
-            ("tune", "tune", "Adjust print speed and flow", self.tune),
+            ("tune", "tune", "Tune speed, flow, Z offset and pressure advance", self.tune),
             ("pidtune", "pidtune", "Calibrate a printer heater", self.pid_tune),
             ("saveconfig", "saveconfig", "Save pending Klipper settings and restart firmware", self.save_config),
             ("dump", "dump", "Download Mooncord diagnostics", self.dump),
@@ -446,18 +447,15 @@ class Commands:
     async def tune(
         self, interaction: discord.Interaction, speed: app_commands.Range[int, 1, 1000] | None = None,
         flow: app_commands.Range[int, 1, 1000] | None = None,
+        z_offset: app_commands.Range[float, -5.0, 5.0] | None = None,
+        pressure_advance: app_commands.Range[float, 0.0, 2.0] | None = None,
     ) -> None:
-        user = interaction.user
-        if self.current_status != "printing":
-            raise Answer(self.answer("messages.answers.printjob_pause.status_not_valid", user))
-        if speed is None and flow is None:
-            raise Answer(self.answer("messages.errors.missing_arguments", user))
-        if speed is not None:
-            await self._call("printer.gcode.script", {"script": f"M220 S{speed}"})
-        if flow is not None:
-            await self._call("printer.gcode.script", {"script": f"M221 S{flow}"})
-        key = "speed_flow" if speed is not None and flow is not None else ("speed" if speed is not None else "flow")
-        await self.reply(interaction, self.answer(f"messages.answers.tune.{key}", user, speed=speed, flow=flow))
+        """The tune card (speed, flow, Z offset, pressure advance); the options set those values first."""
+        if self.status is None or self.status.connection.klippy_state != "ready":
+            raise Answer(self.answer("messages.errors.not_ready", interaction.user, "Klipper is not ready."))
+        tune = Tune(self.status)
+        await tune.set(speed, flow, z_offset, pressure_advance)
+        await self.show(interaction, await tune.card())
 
     @requires("pidtune")
     async def pid_tune(self, interaction: discord.Interaction, heater: str, temperature: app_commands.Range[int, 1]) -> None:

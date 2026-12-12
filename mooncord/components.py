@@ -38,6 +38,7 @@ from .printer_events import PROMPT_PREFIX
 from .status import StatusService
 from .temps import heater_config, heater_name
 from .timelapse import TimelapseError, fetch_timelapse
+from .tune import CONTROLS as TUNE_CONTROLS, Tune
 
 logger = logging.getLogger(__name__)
 
@@ -151,8 +152,9 @@ class ComponentRouter:
             self._wait_message, self._macros, self._delete_file, self._camera, self._websocket,
             self._update_rest, self._exclude, self._start_print, self._embed, self._message, self._reconnect,
             self._refresh, self._list, self._download, self._page, self._delete_message, self._setup_close,
-            self._notifications,
+            self._notifications, self._tune,
         )
+        self.tune = Tune(status)
 
     # -- routing -----------------------------------------------------------
 
@@ -281,6 +283,18 @@ class ComponentRouter:
         else:
             text = self.answer("messages.answers.macros_executed", user, button_label=label)
         await action.interaction.followup.send(content=text)
+        return True
+
+    async def _tune(self, action: Action) -> bool:
+        """A step or reset button of the /tune card: apply it and redraw the card."""
+        if action.name not in TUNE_CONTROLS:
+            return False
+        if self.status.connection.klippy_state != "ready":
+            await action.interaction.followup.send(
+                self.answer("messages.errors.not_ready", action.interaction.user), ephemeral=True)
+            return True
+        await self.tune.apply(action.name, action.state)
+        await self._edit(action, await self.tune.card())
         return True
 
     async def _delete_file(self, action: Action) -> bool:

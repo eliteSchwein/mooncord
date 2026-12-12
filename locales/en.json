@@ -279,13 +279,19 @@
             "up_to_date": "Everything is up to date",
             "dirty": "Dirty",
             "corrupt": "Corrupt",
-            "invalid": "Invalid"
+            "invalid": "Invalid",
+            "z_offset": "Z Offset",
+            "pressure_advance": "Pressure Advance",
+            "smooth_time": "Smooth Time"
         },
         "systeminfo_services": {
             "title": "Services"
         },
         "systeminfo_mcu": {
             "title": "${mcu_name}"
+        },
+        "tune": {
+            "title": "Tune"
         }
     },
     "messages": {
@@ -620,7 +626,7 @@
     },
     "commands": {
         "tune": {
-            "description": "tune the current Printjob",
+            "description": "Tune speed, flow, Z offset and pressure advance",
             "command": "tune",
             "options": {
                 "speed": {
@@ -630,6 +636,14 @@
                 "flow": {
                     "name": "flow",
                     "description": "tune your current Filament Flow"
+                },
+                "z_offset": {
+                    "name": "z_offset",
+                    "description": "Set the Z offset in mm"
+                },
+                "pressure_advance": {
+                    "name": "pressure_advance",
+                    "description": "Set the pressure advance"
                 }
             }
         },

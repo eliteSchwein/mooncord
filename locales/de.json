@@ -282,13 +282,19 @@
             "up_to_date": "Alles ist aktuell",
             "dirty": "Verändert",
             "corrupt": "Beschädigt",
-            "invalid": "Ungültig"
+            "invalid": "Ungültig",
+            "z_offset": "Z-Versatz",
+            "pressure_advance": "Pressure Advance",
+            "smooth_time": "Glättungszeit"
         },
         "systeminfo_services": {
             "title": "Dienste"
         },
         "systeminfo_mcu": {
             "title": "${mcu_name}"
+        },
+        "tune": {
+            "title": "Feinabstimmung"
         }
     },
     "messages": {
@@ -628,7 +634,7 @@
     },
     "commands": {
         "tune": {
-            "description": "tune denn aktuellen Druck",
+            "description": "Geschwindigkeit, Flussrate, Z-Versatz und Pressure Advance anpassen",
             "command": "tune",
             "options": {
                 "speed": {
@@ -638,6 +644,14 @@
                 "flow": {
                     "name": "fluss",
                     "description": "tune deine aktuelle Flussrate"
+                },
+                "z_offset": {
+                    "name": "z_versatz",
+                    "description": "Setze den Z-Versatz in mm"
+                },
+                "pressure_advance": {
+                    "name": "pressure_advance",
+                    "description": "Setze den Pressure Advance"
                 }
             }
         },

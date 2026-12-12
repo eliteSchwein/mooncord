@@ -409,3 +409,46 @@ def test_temperature_overview_drops_dividers_before_exceeding_the_limit(sections
             assert "Fan" not in all_texts(card.view)  # fans are left out
 
     asyncio.run(scenario())
+
+
+def test_tune_card_steps_and_resets(sections, monkeypatch):
+    from mooncord import tune
+
+    monkeypatch.setattr(tune, "SETTLE", 0)
+
+    async def scenario():
+        router, service, connection = make(sections)
+        connection.state.update({
+            "gcode_move": {"speed_factor": 1.3, "extrude_factor": 0.93, "homing_origin": [0, 0, 0.02, 0]},
+            "extruder": {"temperature": 25.0, "target": 0, "pressure_advance": 0.04, "smooth_time": 0.035},
+            "motion_report": {"live_velocity": 85.0, "live_extruder_velocity": 2.0},
+        })
+        connection.state["configfile"]["settings"]["extruder"] |= {"pressure_advance": 0.025, "filament_diameter": 1.75}
+        card = await router.tune.card()
+        assert [name for name, _ in card.files] == ["speed.png", "flow.png"]  # the two dials
+        text = all_texts(card.view)
+        assert "**Speed** · 130 %" in text and "85 mm/s" in text and "**Flow** · 93 %" in text and "4.8 mm³/s" in text
+        assert "**Z Offset** · +0.020 mm" in text and "**Pressure Advance** · 0.040" in text
+        assert count_components(card.view.to_components()) <= 40
+        ids = set(custom_ids(card.view.to_components()))
+        assert {"mooncord:button:tune_speed|+10", "mooncord:button:tune_z_offset|-0.005",
+                "mooncord:button:tune_pressure_advance|reset"} <= ids
+
+        for custom_id, script in (
+            ("mooncord:button:tune_speed|+10", "M220 S140"),
+            ("mooncord:button:tune_flow|reset", "M221 S100"),
+            ("mooncord:button:tune_z_offset|-0.005", "SET_GCODE_OFFSET Z_ADJUST=-0.005 MOVE=1"),
+            ("mooncord:button:tune_pressure_advance|reset", "SET_PRESSURE_ADVANCE ADVANCE=0.0250"),
+        ):
+            click = Interaction(custom_id, Message(card))
+            await router.dispatch(click)
+            assert ("printer.gcode.script", {"script": script}) in connection.calls
+            assert "**Speed**" in all_texts(click.edits[-1]["view"])  # the card is redrawn
+
+        # The /tune options: absolute values.
+        connection.calls.clear()
+        await router.tune.set(speed=120, z_offset=-0.05, pressure_advance=0.03)
+        assert [params["script"] for method, params in connection.calls if method == "printer.gcode.script"] == [
+            "M220 S120", "SET_GCODE_OFFSET Z=-0.050 MOVE=1", "SET_PRESSURE_ADVANCE ADVANCE=0.0300"]
+
+    asyncio.run(scenario())

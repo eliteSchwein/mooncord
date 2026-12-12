@@ -282,7 +282,10 @@
             "up_to_date": "Alles is up-to-date",
             "dirty": "Gewijzigd",
             "corrupt": "Beschadigd",
-            "invalid": "Ongeldig"
+            "invalid": "Ongeldig",
+            "z_offset": "Z-offset",
+            "pressure_advance": "Pressure Advance",
+            "smooth_time": "Afvlakkingstijd"
         },
         "list_files": {
             "title": "Printbestanden",
@@ -294,6 +297,9 @@
         },
         "systeminfo_mcu": {
             "title": "${mcu_name}"
+        },
+        "tune": {
+            "title": "Afstellen"
         }
     },
     "messages": {
@@ -633,7 +639,7 @@
     },
     "commands": {
         "tune": {
-            "description": "tune de huidige printopdracht",
+            "description": "Snelheid, flow, Z-offset en pressure advance afstellen",
             "command": "tune",
             "options": {
                 "speed": {
@@ -643,6 +649,14 @@
                 "flow": {
                     "name": "flow",
                     "description": "zet de huigide flowfactor"
+                },
+                "z_offset": {
+                    "name": "z_offset",
+                    "description": "Stel de Z-offset in mm in"
+                },
+                "pressure_advance": {
+                    "name": "pressure_advance",
+                    "description": "Stel de pressure advance in"
                 }
             }
         },

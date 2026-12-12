@@ -39,6 +39,7 @@ class Entry:
     text: str
     thumbnail: tuple[str, bytes] | None = None
     button: ui.Button | None = None
+    row: list[ui.Button] | None = None  # a row of buttons below the entry
 
 
 def custom_id(prefix: str, name: str, state: str = "") -> str:
@@ -163,6 +164,7 @@ class CardRenderer:
         buttons: bool = True,
         entries: list[Entry] | None = None,
         state: str = "",
+        gallery: list[tuple[str, bytes]] | None = None,
     ) -> Card:
         config = section(self.sections, f"embed {embed_id}")
         strings = self.locale.get(f"embeds.{embed_id}", {})
@@ -198,6 +200,11 @@ class CardRenderer:
         else:
             container.add_item(ui.TextDisplay(heading[:TEXT_LIMIT]))
 
+        if gallery:  # images side by side, right below the heading
+            files.extend(gallery)
+            container.add_item(ui.MediaGallery(*(
+                discord.MediaGalleryItem(media=f"attachment://{name}") for name, _ in gallery)))
+
         if entries:
             container.add_item(ui.Separator(visible=False))
             for index, entry in enumerate(entries):
@@ -211,6 +218,8 @@ class CardRenderer:
                     container.add_item(text)
                 if entry.button is not None:
                     container.add_item(ui.ActionRow(entry.button))
+                if entry.row:
+                    container.add_item(ui.ActionRow(*entry.row[:5]))
 
         sensor_select = config.get("sensor_buttons", "")
         dividers: list[ui.Separator] = []
@@ -246,8 +255,9 @@ class CardRenderer:
             if not beside:
                 container.add_item(ui.MediaGallery(discord.MediaGalleryItem(media=f"attachment://{image[0]}")))
 
-        if config.get("timestamp", "").lower() == "true":
-            footer = f"{footer} <t:{int(time.time())}:f>".strip()
+        # Every card says when it was made (`timestamp: false` leaves it out), the clock first like the status cards.
+        if str(config.get("timestamp", "true")).lower() != "false":
+            footer = f"{footer or '🕑'} <t:{int(time.time())}:f>"
         if footer:
             container.add_item(ui.TextDisplay(f"-# {footer}"))
 

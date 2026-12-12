@@ -9,6 +9,7 @@ from collections.abc import Callable
 import functools
 from io import BytesIO
 import logging
+import math
 from math import ceil
 import time
 
@@ -261,3 +262,91 @@ def ring_chart(rings: list[tuple[float | None, str]]) -> bytes | None:
             draw.arc(box, -90, -90 + sweep, fill=rgba(colour), width=width * scale)
     image = image.resize((size * 2, size * 2), Image.LANCZOS)
     return _png(image)
+
+
+GAUGE_ACCENT = (33, 150, 243, 255)  # moondash's accent
+GAUGE_RED = (244, 106, 102, 255)
+GAUGE_TICK = (150, 150, 150, 255)
+GAUGE_MINOR = (150, 150, 150, 140)
+
+
+@_logged(lambda value, kind="speed", *args, **kwargs: f"{kind} gauge ({value:g} %)")
+def gauge(value: float, kind: str = "speed", caption: str = "") -> bytes:
+    """A dial like moondash's: `speed` is its PercentGauge (0–500 %, red above 300 %), `flow` its
+    RangeGauge (50–150 % around 100 %, red below 80 % and above 120 %)."""
+    scale = 4
+    width, height, cx, cy, radius = 320, 230, 160, 125, 109
+    start, end = 150.0, 390.0
+    image = Image.new("RGBA", (width * scale, height * scale), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(image)
+
+    if kind == "flow":
+        minimum, maximum, nominal, low, high = 50.0, 150.0, 100.0, 80.0, 120.0
+
+        def angle(percent: float) -> float:
+            return start + (end - start) * min(1.0, max(0.0, (percent - minimum) / (maximum - minimum)))
+
+        ticks = [minimum + index * 5 for index in range(21)]
+        labels = [50, 75, 100, 125, 150]
+        majors = {50.0, 75.0, 100.0, 125.0, 150.0}
+        red = lambda tick: tick < low or tick > high  # noqa: E731
+    else:
+        red_from = 348.0
+
+        def angle(percent: float) -> float:
+            return (start + (red_from - start) * min(1.0, max(0.0, percent / 300))
+                    + (end - red_from) * min(1.0, max(0.0, (percent - 300) / 200)))
+
+        ticks = [index * 12.5 for index in range(25)] + [350.0, 400.0, 450.0, 500.0]
+        labels = [0, 50, 100, 150, 200, 250, 300, 400, 500]
+        majors = {0.0, 50.0, 100.0, 150.0, 200.0, 250.0, 300.0, 400.0, 500.0}
+        red = lambda tick: tick >= 300  # noqa: E731
+
+    def box(r: float) -> list[float]:
+        return [(cx - r) * scale, (cy - r) * scale, (cx + r) * scale, (cy + r) * scale]
+
+    def point(a: float, r: float) -> tuple[float, float]:
+        return (cx + r * math.cos(math.radians(a))) * scale, (cy + r * math.sin(math.radians(a))) * scale
+
+    def arc(a: float, b: float, colour: tuple, stroke: float) -> None:
+        if b - a > 0.3:
+            draw.arc(box(radius + stroke / 2), a, b, fill=colour, width=int(stroke * scale))
+
+    needle = angle(value)
+    faded_red = GAUGE_RED[:3] + (140,)
+    if kind == "flow":
+        arc(angle(low), angle(high), RING_TRACK, 5)
+        arc(start, angle(low), faded_red, 5)
+        arc(angle(high), end, faded_red, 5)
+        normal = min(max(needle, angle(low)), angle(high))
+        arc(min(normal, angle(nominal)), max(normal, angle(nominal)), GAUGE_ACCENT, 4)
+        arc(needle, angle(low), GAUGE_RED, 4)
+        arc(angle(high), needle, GAUGE_RED, 4)
+        hot = value < low or value > high
+    else:
+        arc(start, red_from, RING_TRACK, 5)
+        arc(red_from, end, faded_red, 5)
+        arc(start, min(needle, red_from), GAUGE_ACCENT, 4)
+        arc(red_from, needle, GAUGE_RED, 4)
+        hot = value > 300
+
+    for tick in ticks:
+        a, major = angle(tick), tick in majors
+        colour = GAUGE_RED if red(tick) else (GAUGE_ACCENT if kind == "flow" and tick == 100 else
+                                              GAUGE_TICK if major else GAUGE_MINOR)
+        draw.line([point(a, 92 if major else 97), point(a, 102)], fill=colour, width=(2 if major else 1) * scale)
+    small = _font(13 * scale)
+    for label in labels:
+        colour = GAUGE_RED if red(label) else GAUGE_ACCENT if kind == "flow" and label == 100 else LABEL
+        draw.text(point(angle(label), 77), str(label), font=small, fill=colour, anchor="mm")
+
+    colour = GAUGE_RED if hot else GAUGE_ACCENT
+    side = needle + 90
+    tip, back = point(needle, 67), point(needle + 180, 7)
+    offset = (2.5 * math.cos(math.radians(side)) * scale, 2.5 * math.sin(math.radians(side)) * scale)
+    draw.polygon([tip, (back[0] + offset[0], back[1] + offset[1]), (back[0] - offset[0], back[1] - offset[1])], fill=colour)
+    draw.ellipse(box(5), fill=colour)
+    draw.text((cx * scale, 167 * scale), f"{value:g}%", font=_font(31 * scale), fill=LABEL, anchor="mm")
+    if caption:  # which dial this is, below the readout
+        draw.text((cx * scale, 205 * scale), caption, font=_font(20 * scale), fill=GAUGE_TICK, anchor="mm")
+    return _png(image.resize((width, height), Image.LANCZOS))
