@@ -277,7 +277,12 @@
             "no_power_devices": "Es sind keine Energiegeräte eingerichtet.",
             "retransmits": "Neuübertragungen",
             "invalid_bytes": "Ungültige Bytes",
-            "coil_temp": "Spule"
+            "coil_temp": "Spule",
+            "updates_available": "${count} Aktualisierungen verfügbar",
+            "up_to_date": "Alles ist aktuell",
+            "dirty": "Verändert",
+            "corrupt": "Beschädigt",
+            "invalid": "Ungültig"
         },
         "systeminfo_services": {
             "title": "Dienste"

@@ -274,7 +274,12 @@
             "no_power_devices": "No power devices are configured.",
             "retransmits": "Retransmits",
             "invalid_bytes": "Invalid Bytes",
-            "coil_temp": "Coil"
+            "coil_temp": "Coil",
+            "updates_available": "${count} updates available",
+            "up_to_date": "Everything is up to date",
+            "dirty": "Dirty",
+            "corrupt": "Corrupt",
+            "invalid": "Invalid"
         },
         "systeminfo_services": {
             "title": "Services"

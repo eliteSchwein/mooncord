@@ -160,7 +160,9 @@ def test_every_status_card_serializes(sections):
     assert "attachment://snapshot.jpg" in printing and "attachment://thumbnail.png" in printing
     assert "**♨ Extruder** 210.4 / 210 °C" in printing and "**🌀 Fan** 50%" in printing
     assert "MCU" in str(payloads["shutdown"])
-    assert "v2" in str(payloads["system_update"]) and "Packages" in str(payloads["system_update"])
+    update = str(payloads["system_update"])
+    assert "🔄 **klipper** `v1` → `v2`" in update and "📦 **System** · 3 Packages" in update
+    assert "2 updates available" in update
 
 
 def test_prompt_is_broadcast_and_closed(sections):

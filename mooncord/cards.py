@@ -83,7 +83,7 @@ MAX_SENSOR_SECTIONS = 10
 COMPONENT_LIMIT = 40
 
 
-CODE_PARTIALS = {"versions", "updates"}  # software and versions, shown as an aligned code block
+CODE_PARTIALS: set[str] = set()  # partials shown as an aligned code block
 FENCE = "`" * 3
 
 
@@ -231,7 +231,7 @@ class CardRenderer:
             if isinstance(block, CodeBlock):
                 text = code_view(block)
             elif isinstance(block, LineBlock):
-                text = "\n".join(f"{name}  {value}" for name, value in block)
+                text = "\n".join(f"{name}  {value}" if value else name for name, value in block)
             else:
                 text = fields_view(block)
             if beside and index == len(blocks) - 1:
@@ -358,30 +358,50 @@ class CardRenderer:
                     label = self.locale.text(f"embeds.fields.{'on' if on else 'off'}", "On" if on else "Off", icon=symbol)
                     rows.append((discord.utils.escape_markdown(device["device"]), label))
             return rows
-        if name == "versions":
-            versions = lookup(context, "updates.version_info", {})
-            rows = []
-            for component, data in (versions.items() if isinstance(versions, dict) else ()):
-                if component != "system" and isinstance(data, dict) and data.get("version"):
-                    version = str(data["version"])
-                    if data.get("remote_version") and data["remote_version"] != data["version"]:
-                        version += f" → {data['remote_version']}"
-                    rows.append((component, version))
-            return rows
-        if name == "updates":
-            versions = lookup(context, "updates.version_info", {})
-            rows = []
-            for component, data in (versions.items() if isinstance(versions, dict) else ()):
-                if not isinstance(data, dict):
-                    continue
-                if component == "system":
-                    rows.append((self.locale.text("embeds.fields.system", "System"),
-                                 f"{self.locale.text('embeds.fields.packages', 'Packages')}: {data.get('package_count', 0)}"))
-                elif data.get("version"):
-                    remote = data.get("remote_version")
-                    rows.append((component, f"{data['version']}" + (f" → {remote}" if remote and remote != data["version"] else "")))
-            return rows
+        if name in {"versions", "updates"}:
+            return self.software(name, context)
         return []
+
+    def software(self, name: str, context: dict) -> LineBlock:
+        """`updates`: a summary, then one row per component (status, name, version → new version), like
+        moondash's update list. `versions`: one small line with the Klipper and Moonraker versions and
+        how many updates there are, for the status cards."""
+        versions = lookup(context, "updates.version_info", {})
+        versions = versions if isinstance(versions, dict) else {}
+        updates, problems, current, packages = [], [], [], 0
+        for component, data in versions.items():
+            if not isinstance(data, dict):
+                continue
+            if component == "system":
+                packages = int(data.get("package_count") or 0)
+                continue
+            version = str(data.get("version") or "")
+            if not version:
+                continue
+            remote = str(data.get("remote_version") or "")
+            title = f"**{discord.utils.escape_markdown(component)}**"
+            if data.get("is_dirty") or data.get("corrupt") or data.get("is_valid") is False:
+                state = "dirty" if data.get("is_dirty") else "corrupt" if data.get("corrupt") else "invalid"
+                problems.append(f"⚠️ {title} `{version}` · {self.locale.text(f'embeds.fields.{state}', state.title())}")
+            elif (remote and remote != "?" and remote != version) or (data.get("commits_behind_count") or 0) > 0:
+                updates.append(f"🔄 {title} `{version}` → `{remote or version}`")
+            else:
+                current.append((component, f"✅ {title} `{version}`"))
+        count = len(updates) + (1 if packages else 0)
+        summary = (self.locale.text("embeds.fields.updates_available", f"{count} updates available", count=count)
+                   if count else self.locale.text("embeds.fields.up_to_date", "Everything is up to date"))
+        if name == "versions":
+            core = [f"{label} `{versions[key]['version']}`" for key, label in (("klipper", "Klipper"), ("moonraker", "Moonraker"))
+                    if isinstance(versions.get(key), dict) and versions[key].get("version")]
+            if not core:
+                return LineBlock()
+            return LineBlock([(f"-# {' · '.join(core)}" + (f" · 🔄 {summary}" if count else ""), "")])
+        rows = [f"{'🔄' if count else '✅'} **{summary}**", "\u200b"]  # an empty line below the summary
+        if packages:
+            rows.append(f"📦 **{self.locale.text('embeds.fields.system', 'System')}** · "
+                        f"{packages} {self.locale.text('embeds.fields.packages', 'Packages')}")
+        rows += updates + problems + [row for _, row in current]
+        return LineBlock((row, "") for row in rows)
 
     def components(
         self, config: dict, context: dict, selects: dict[str, list], defaults: dict[str, str], state: str = "",

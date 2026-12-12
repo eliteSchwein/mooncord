@@ -277,7 +277,12 @@
             "no_power_devices": "Er zijn geen stroombronnen ingesteld.",
             "retransmits": "Herverzendingen",
             "invalid_bytes": "Ongeldige bytes",
-            "coil_temp": "Spoel"
+            "coil_temp": "Spoel",
+            "updates_available": "${count} updates beschikbaar",
+            "up_to_date": "Alles is up-to-date",
+            "dirty": "Gewijzigd",
+            "corrupt": "Beschadigd",
+            "invalid": "Ongeldig"
         },
         "list_files": {
             "title": "Printbestanden",
