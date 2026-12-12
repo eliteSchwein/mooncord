@@ -28,7 +28,16 @@ from . import settings_page
 
 SOCKET_NAME = "mooncord.sock"
 LIMIT = 1 << 20  # one request or answer
-METHODS = ("info", "settings", "settings.save", "buttons.save", "macros", "reload", "controllers", "controllers.save")
+METHODS = ("info", "settings", "settings.save", "buttons.save", "macros", "reload", "community", "community.save", "community.search", "snapshot")
+# The lists of user (or role) IDs in Mooncord's data, by the name the page uses: where each one is kept.
+LISTS = {
+    "controllers": ("permissions", "controllers"),
+    "admin_users": ("permissions", "admins", "users"),
+    "admin_roles": ("permissions", "admins", "roles"),
+    "notify": ("notify",),
+}
+ID_HELP = ("Discord IDs are long numbers: Discord → Settings → Advanced → Developer Mode, "
+           "then right-click a user (or a role) → Copy ID")
 
 logger = logging.getLogger(__name__)
 
@@ -42,9 +51,15 @@ class Bot(Protocol):
 
     async def macros(self) -> list[str]: ...
 
-    async def controllers(self) -> list[dict]: ...
+    async def community(self) -> dict: ...
 
-    async def set_controllers(self, edit) -> list[dict]: ...
+    async def change_community(self, edit) -> dict: ...
+
+    async def search_users(self, query: str) -> dict: ...
+
+    async def snapshot(self, name: str = "") -> dict: ...
+
+    async def leave_guild(self, guild_id: str) -> dict: ...
 
 
 def socket_path(config_file: Path) -> Path:
@@ -66,16 +81,21 @@ async def handle(method: str, params: dict, config_file: Path, bot: Bot | None =
         return status if bot else None
     if method == "macros":
         return {"macros": await bot.macros()} if bot else None
-    if method == "controllers":
-        return {"controllers": await bot.controllers()} if bot else None
-    if method == "controllers.save":
+    if method == "community":
+        return await bot.community() if bot else None
+    if method == "snapshot":
+        return await bot.snapshot(str(params.get("webcam") or "")) if bot else None
+    if method == "community.search":
+        return await bot.search_users(str(params.get("query") or "")[:100]) if bot else None
+    if method == "community.save":
         if not bot:
             return None
         try:
-            edit = controller_edit(params)
+            if params.get("leave"):
+                return await bot.leave_guild(_id(params["leave"], "guilds"))
+            return await bot.change_community(community_edit(params))
         except settings_page.SettingsError as error:
             return {"error": str(error), "field": error.field}
-        return {"controllers": await bot.set_controllers(edit)}
     if method == "reload":
         return {"applied": await _apply(bot)}
     if method == "settings":
@@ -97,22 +117,65 @@ async def handle(method: str, params: dict, config_file: Path, bot: Bot | None =
     return {**state, "mooncord": bot.info() if bot else OFFLINE, "applied": applied}
 
 
-def controller_edit(params: dict):
-    """What {"add": id} or {"remove": id} does to the list of controller IDs (Discord user IDs)."""
-    add, remove = params.get("add"), params.get("remove")
-    user = str(add if add is not None else remove or "").strip()
-    if not re.fullmatch(r"\d{15,21}", user):
-        raise settings_page.SettingsError(
-            "controllers", "A Discord user ID is a long number: Discord → Settings → Advanced → Developer Mode, "
-            "then right-click the user → Copy User ID")
+def _id(value: object, field: str) -> str:
+    text = str(value if value is not None else "").strip()
+    if not re.fullmatch(r"\d{15,21}", text):
+        raise settings_page.SettingsError(field, ID_HELP)
+    return text
 
-    def edit(current: list[str]) -> list[str]:
-        current = [str(item) for item in current]
-        if add is not None:
-            return current if user in current else [*current, user]
-        return [item for item in current if item != user]
+
+def community_edit(params: dict):
+    """What a change on the Servers & users page does to Mooncord's data (its dataset in Moonraker's database):
+    {"list": "controllers"|"admin_users"|"admin_roles"|"notify", "add" or "remove": id}, or
+    {"channel": {"guild": id, "channel": id, "on": bool}} for a server's notification channels."""
+    if isinstance(params.get("channel"), dict):
+        channel = params["channel"]
+        guild_id, channel_id, on = _id(channel.get("guild"), "guilds"), _id(channel.get("channel"), "guilds"), bool(channel.get("on"))
+
+        def edit_channel(data: dict) -> None:
+            guilds = data.setdefault("guilds", {})
+            guild = guilds.setdefault(guild_id, {})
+            current = [str(item) for item in guild.get("broadcast_channels") or []]
+            guild["broadcast_channels"] = (current if channel_id in current else [*current, channel_id]) if on \
+                else [item for item in current if item != channel_id]
+
+        return edit_channel
+    name = params.get("list")
+    if name not in LISTS:
+        raise settings_page.SettingsError("community", f"Unknown list {name}")
+    adding = params.get("add") is not None
+    item = _id(params.get("add") if adding else params.get("remove"), name)
+
+    def edit(data: dict) -> None:
+        *parents, key = LISTS[name]
+        container = data
+        for parent in parents:
+            container = container.setdefault(parent, {})
+        current = [str(value) for value in container.get(key) or []]
+        container[key] = (current if item in current else [*current, item]) if adding \
+            else [value for value in current if value != item]
 
     return edit
+
+
+def stored_view(data: object) -> dict:
+    """The Servers & users page from Mooncord's data alone, while Mooncord is not running: IDs, no names."""
+    data = data if isinstance(data, dict) else {}
+
+    def listed(name: str) -> list[dict]:
+        value = data
+        for key in LISTS[name]:
+            value = value.get(key) if isinstance(value, dict) else None
+        return [{"id": str(item), "name": ""} for item in (value if isinstance(value, list) else [])]
+
+    guilds = data.get("guilds") if isinstance(data.get("guilds"), dict) else {}
+    return {
+        "online": False,
+        "guilds": [{"id": str(guild_id), "name": "", "icon": "", "members": 0, "channels": [], "roles": [],
+                    "broadcast": [str(item) for item in (settings or {}).get("broadcast_channels") or []]}
+                   for guild_id, settings in guilds.items() if isinstance(settings, dict)],
+        **{name: listed(name) for name in LISTS},
+    }
 
 
 async def _apply(bot: Bot | None) -> dict:

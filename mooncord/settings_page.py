@@ -37,6 +37,10 @@ BUTTON_STYLES = ("PRIMARY", "SECONDARY", "SUCCESS", "DANGER")
 HIDDEN_PRESETS = {"cooldown"}
 
 
+# What a snapshot command can be (webcam.Webcams._run_tasks): G-code, or a web address to open or post to.
+TASK_KINDS = ("gcode", "website", "website_post")
+
+
 def _field(section: str, key: str, kind: str, label: str, help: str = "", **extra) -> dict:
     return {"id": f"{section}.{key}", "section": section, "key": key, "type": kind, "label": label, "help": help, **extra}
 
@@ -56,9 +60,6 @@ def schema() -> list[dict]:
              _field("connection", "discord_upload_limit", "number", "Upload limit",
                     "Larger files are not sent: 10 MB without Nitro boosts on the server.", unit="MB", min=1, max=500),
          ]},
-        {"id": "access", "title": "Controllers", "icon": "shield",
-         "description": "Who may do everything with Mooncord, on every server.",
-         "access": True, "fields": []},
         {"id": "moonraker", "title": "Moonraker", "icon": "server",
          "description": "How Mooncord reaches the printer.",
          "fields": [
@@ -84,6 +85,10 @@ def schema() -> list[dict]:
              _field("general", "temp_unit", "text", "Temperature unit", "Shown after temperatures.", max_length=4),
              _field("general", "custom_info", "text", "Info text", "The last line of /info.", max_length=200,
                     optional=True),
+             _field("general", "graph_quality", "select", "Graphs",
+                    "Smoother edges take the printer's computer longer to draw.",
+                    options=[{"value": "fast", "label": "Fast"}, {"value": "balanced", "label": "Balanced"},
+                             {"value": "smooth", "label": "Smooth"}]),
          ]},
         {"id": "status", "title": "Print updates", "icon": "progress",
          "description": "How often Mooncord posts the progress of a print.",
@@ -94,6 +99,40 @@ def schema() -> list[dict]:
                     "Percent with “By progress” on, minutes with it off.", min=1, max=100),
              _field("status", "min_interval", "number", "At most every",
                     "The least time between two progress posts.", unit="s", min=0, max=3600),
+         ]},
+        {"id": "snapshot", "title": "Webcam snapshot", "icon": "camera",
+         "description": "The webcam picture on the status cards. Test it to see what Mooncord gets.",
+         "snapshot": True,
+         "fields": [
+             _field("snapshot", "enabled", "bool", "Webcam pictures", "Off: the cards have no webcam picture.",
+                    wide=True),
+             _field("snapshot", "backend", "select", "Renderer",
+                    "What turns, mirrors and resizes the picture. GraphicsMagick and FFmpeg must be installed on "
+                    "the printer (else Pillow does it). None posts it as the webcam sends it.",
+                    options=[{"value": "pillow", "label": "Pillow"}, {"value": "graphicsmagick", "label": "GraphicsMagick"},
+                             {"value": "ffmpeg", "label": "FFmpeg"}, {"value": "none", "label": "None"}],
+                    aliases={"sharp": "pillow", "jimp": "pillow", "gm": "graphicsmagick", "": "pillow"},
+                    depends="snapshot.enabled"),
+             _field("snapshot", "max_width", "number", "Largest width",
+                    "Wider pictures are made smaller: faster to post. 0 keeps the webcam's size.",
+                    unit="px", min=0, max=7680, depends="snapshot.backend!=none"),
+             _field("snapshot", "quality", "number", "JPEG quality",
+                    "For pictures the renderer changes (smaller, turned or mirrored). Lower is smaller.",
+                    min=10, max=100, depends="snapshot.backend!=none"),
+             _field("snapshot", "enable_before_snapshot_commands", "bool", "Do something before",
+                    "Like switching the light on.", depends="snapshot.enabled"),
+             _field("snapshot", "delay_before_snapshot_commands", "number", "Then wait",
+                    "Before each command and the picture.", unit="ms", min=0, max=60000,
+                    depends="snapshot.enable_before_snapshot_commands"),
+             _field("snapshot", "before_snapshot_commands", "tasks", "Before the picture", "", optional=True,
+                    depends="snapshot.enable_before_snapshot_commands"),
+             _field("snapshot", "enable_after_snapshot_commands", "bool", "Do something after",
+                    "Like switching the light off again.", depends="snapshot.enabled"),
+             _field("snapshot", "delay_after_snapshot_commands", "number", "Then wait",
+                    "Before each command.", unit="ms", min=0, max=60000,
+                    depends="snapshot.enable_after_snapshot_commands"),
+             _field("snapshot", "after_snapshot_commands", "tasks", "After the picture", "", optional=True,
+                    depends="snapshot.enable_after_snapshot_commands"),
          ]},
         {"id": "notifications", "title": "Notifications", "icon": "bell",
          "description": "What Mooncord tells you about besides the print itself.",
@@ -122,13 +161,6 @@ def schema() -> list[dict]:
         {"id": "buttons", "title": "Custom buttons", "icon": "button",
          "description": "Your own buttons on the status cards: run macros with a click.",
          "buttons": True, "fields": []},
-        {"id": "logs", "title": "Logs", "icon": "file",
-         "description": "Mooncord's own log file.",
-         "fields": [
-             _field("logger", "disable_file", "bool", "No log file", "Log to the service's console only."),
-             _field("logger", "path", "text", "Log folder", "Empty: next to Moonraker's and Klipper's logs.",
-                    optional=True, placeholder="~/printer_data/logs"),
-         ]},
     ]
 
 
@@ -177,12 +209,15 @@ def state(config_file: Path) -> dict:
         if field["type"] == "secret":
             secrets[field_id] = bool(str(value).strip())
             value = ""
+        elif field["type"] == "bool" and "off" in field:  # a switch that writes words, like backend: none
+            value = str(value).strip().lower() not in {"", field["off"]}
         elif field["type"] == "bool":
             value = str(value).strip().lower() in {"true", "yes", "1", "on"}
-        elif field["type"] == "list":
+        elif field["type"] in {"list", "tasks"}:
             value = value if isinstance(value, list) else [value] if value else []
         else:
             value = "" if isinstance(value, list) else str(value)
+            value = field.get("aliases", {}).get(value.strip().lower(), value)  # older names of a choice
         values[field_id] = value
     return {"groups": schema(), "values": values, "secrets": secrets, "presets": presets(sections),
             "buttons": buttons(sections), "cards": [{"id": card, "label": label, "help": help or ""}
@@ -215,7 +250,21 @@ def _clean(field: dict, value: object) -> str | list[str] | None:
     """The value to write, as text (a list for `list`); None keeps what is there (empty tokens)."""
     kind, field_id = field["type"], field["id"]
     if kind == "bool":
-        return "true" if value is True or str(value).lower() in {"true", "1", "on", "yes"} else "false"
+        on = value is True or str(value).lower() in {"true", "1", "on", "yes"}
+        if "off" in field:
+            return field["on"] if on else field["off"]
+        return "true" if on else "false"
+    if kind == "tasks":
+        items = [str(item).strip() for item in (value if isinstance(value, list) else []) if str(item).strip()]
+        for item in items:
+            _plain(field_id, item)
+            kind_name, _, target = item.partition(":")
+            kind_name, target = kind_name.strip().lower(), target.strip()
+            if kind_name not in TASK_KINDS or not target:
+                raise SettingsError(field_id, f"{field['label']}: “{item}” is not a G-code or a web address")
+            if kind_name != "gcode" and not re.fullmatch(r"https?://\S+", target):
+                raise SettingsError(field_id, f"{field['label']}: {target} is not an http(s) address")
+        return items
     if kind == "list":
         items = value if isinstance(value, list) else str(value or "").splitlines()
         items = [str(item).strip() for item in items if str(item).strip()]

@@ -3,6 +3,12 @@ import { h, icon } from "../lib/dom.js"
 import { appliedMessage } from "../lib/applied.js"
 import { iconPreview } from "../lib/icon_preview.js"
 
+const TASK_KINDS = [
+  { value: "gcode", label: "G-code", placeholder: "SET_LED LED=chamber WHITE=1" },
+  { value: "website", label: "Open URL", placeholder: "http://192.168.1.20/relay/0?turn=on" },
+  { value: "website_post", label: "POST to URL", placeholder: "http://homeassistant.local:8123/api/webhook/light-on" },
+]
+
 // The settings form. Moonraker's component (or scripts/web_dev.py) describes it: groups of fields, their
 // values (tokens only say whether one is set) and the presets. Changes save themselves: switches and
 // selects at once, text when its field is left (so half a URL or token is never saved). Only changed
@@ -59,22 +65,28 @@ export default class extends Controller {
     this.navTarget.append(...page.groups.map((group) => h("a.nav__link", {
       href: `#${group.id}`, "data-nav-target": "link", "data-generated": true,
     }, icon(group.icon), group.title)))
+    this.applyDepends()
   }
 
   group(group) {
     const body = group.presets ? this.presetEditor(this.page.presets)
-      : group.access ? h("div.access-editor", { "data-controller": "access" })
       : group.buttons ? h("div.buttons-editor", { "data-controller": "buttons", "data-buttons-url-value": "/server/mooncord/buttons",
         "data-buttons-macros-url-value": "/server/mooncord/macros", "data-buttons-buttons-value": JSON.stringify(this.page.buttons || []),
         "data-buttons-cards-value": JSON.stringify(this.page.cards || []) })
       : group.fields.map((field) => this.field(field))
-    return h("section.card.group", { id: group.id, "data-controller": group.id === "discord" ? "invite" : null,
-      "data-invite-url-value": group.id === "discord" ? "/server/mooncord/info" : null },
+    const controller = group.id === "discord" ? "invite" : group.snapshot ? "snapshot" : null
+    return h("section.card.group", { id: group.id, "data-controller": controller,
+      "data-invite-url-value": group.id === "discord" ? "/server/mooncord/info" : null,
+      "data-snapshot-url-value": group.snapshot ? "/server/mooncord/snapshot" : null },
       h("header.group__head", {}, h("span.group__icon", {}, icon(group.icon)),
         h("div.group__heading", {}, h("h2.card__title", {}, group.title), h("p.card__text", {}, group.description)),
-        group.id === "discord" ? this.inviteButton() : null),
+        group.id === "discord" ? this.inviteButton() : null,
+        group.snapshot ? h("button.button.button--tonal.group__action", { type: "button", "data-snapshot-target": "button",
+          "data-action": "snapshot#take", title: "Take a picture as Mooncord does, with the commands before and after" },
+        icon("camera"), "Test") : null),
       group.id === "discord" ? h("p.notice", { "data-invite-target": "notice", role: "status", hidden: true }) : null,
-      h("div.group__fields", {}, body))
+      h("div.group__fields", {}, group.snapshot ? h("div.webcams", { "data-controller": "webcams" }) : null, body,
+        group.snapshot ? h("div.snapshot-test", { "data-snapshot-target": "result", hidden: true }) : null))
   }
 
   inviteButton() {
@@ -91,10 +103,10 @@ export default class extends Controller {
     const help = h("p.field__help", { id: `${id}-help` }, field.help)
     const error = h("p.field__error", { id: `${id}-error`, role: "alert", hidden: true })
     if (field.type === "bool") {
-      return h("div.field.field--switch", { dataset: { field: field.id } },
+      return h(field.wide ? "div.field.field--switch.field--wide" : "div.field.field--switch", { dataset: { field: field.id } },
         h("div.field__text", {}, label, help), control, error)
     }
-    const wide = field.type === "list" || field.preview
+    const wide = field.type === "list" || field.type === "tasks" || field.preview || field.wide
     return h(wide ? "div.field.field--wide" : "div.field", { dataset: { field: field.id } }, label, control, help, error)
   }
 
@@ -115,6 +127,8 @@ export default class extends Controller {
         return h("div.input.input--unit", {},
           h("input", { ...common, type: "number", inputmode: "decimal", value, min: field.min, max: field.max, step: "any" }),
           field.unit ? h("span.input__unit", {}, field.unit) : null)
+      case "tasks":
+        return this.tasks(field, value, common)
       case "list":
         return h("textarea.input.input--code", { ...common, rows: Math.max(3, (value || []).length + 1), spellcheck: "false",
           placeholder: "One per line" }, (value || []).join("\n"))
@@ -133,6 +147,53 @@ export default class extends Controller {
       default:
         return h("div.input", {}, h("input", { ...common, type: field.type === "url" ? "url" : "text", value,
           placeholder: field.placeholder || "", maxlength: field.max_length, spellcheck: "false" }))
+    }
+  }
+
+  // -- snapshot commands: G-code, or a web address to open or post to ("gcode: LIGHTS_ON") ----------------
+
+  tasks(field, value, common) {
+    const list = h("div.tasks", { id: common.id, "data-input": field.id, "aria-describedby": common["aria-describedby"] })
+    const row = (task = "gcode:") => {
+      const [kind, ...rest] = task.split(":")
+      const known = TASK_KINDS.find((option) => option.value === kind.trim().toLowerCase()) ? kind.trim().toLowerCase() : "gcode"
+      const input = h("input.mono", { type: "text", value: rest.join(":").trim(), spellcheck: "false",
+        "aria-label": "Command", placeholder: TASK_KINDS.find((option) => option.value === known).placeholder,
+        oninput: () => this.update(), onchange: () => this.schedule() })
+      const select = h("select", { "aria-label": "Kind", onchange: () => {
+        input.placeholder = TASK_KINDS.find((option) => option.value === select.value).placeholder
+        if (input.value) this.schedule()
+        else input.focus()
+      } }, TASK_KINDS.map((option) => h("option", { value: option.value, selected: option.value === known }, option.label)))
+      return h("div.task", {}, h("div.select.task__kind", {}, select), h("div.input.task__value", {}, input),
+        h("button.icon-button", { type: "button", title: "Remove", "aria-label": "Remove command", onclick: (event) => {
+          event.currentTarget.closest(".task").remove()
+          this.schedule()
+        } }, icon("trash")))
+    }
+    list.append(...(value || []).map((task) => row(task)))
+    return [list, h("button.link-button.tasks__add", { type: "button", onclick: () => {
+      list.append(row())
+      list.lastElementChild.querySelector("input").focus()
+    } }, icon("plus"), "Add a command")]
+  }
+
+  // Fields that only count while a switch is on, or while a choice is made ("snapshot.backend=pillow"), are
+  // hidden otherwise; so are the fields hanging on those.
+  applyDepends() {
+    const fields = Object.fromEntries(this.page.groups.flatMap((group) => group.fields).map((field) => [field.id, field]))
+    const on = (condition) => {
+      const not = condition.includes("!=")
+      const [id, wanted] = condition.split(not ? "!=" : "=")
+      const field = fields[id]
+      const input = this.groupsTarget.querySelector(`[data-input="${CSS.escape(id)}"]`)
+      const met = wanted === undefined ? Boolean(input?.checked) : (input?.value === wanted) !== not
+      return met && (!field?.depends || on(field.depends))
+    }
+    for (const field of Object.values(fields)) {
+      if (!field.depends) continue
+      const element = this.groupsTarget.querySelector(`[data-field="${CSS.escape(field.id)}"]`)
+      if (element) element.hidden = !on(field.depends)
     }
   }
 
@@ -199,6 +260,10 @@ export default class extends Controller {
 
   read(input) {
     if (input.type === "checkbox") return input.checked
+    if (input.classList.contains("tasks")) {
+      return [...input.querySelectorAll(".task")].map((row) => [row.querySelector("select").value, row.querySelector("input").value.trim()])
+        .filter(([, target]) => target).map(([kind, target]) => `${kind}: ${target}`)
+    }
     if (input.tagName === "TEXTAREA") return input.value.split("\n").map((line) => line.trim()).filter(Boolean)
     return input.value.trim()
   }
@@ -225,6 +290,7 @@ export default class extends Controller {
 
   update() {
     this.changes()
+    this.applyDepends()
   }
 
   // -- autosave -----------------------------------------------------------------------------------------

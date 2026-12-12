@@ -31,14 +31,22 @@ class Bot:
     async def macros(self) -> list[str]:
         return ["PRINT_START"]
 
-    controllers_list: list = []
+    data: dict = {}
 
-    async def controllers(self) -> list[dict]:
-        return [{"id": user, "name": ""} for user in self.controllers_list]
+    async def community(self) -> dict:
+        return {**web_api.stored_view(self.data), "online": True}
 
-    async def set_controllers(self, edit) -> list[dict]:
-        self.controllers_list = edit(self.controllers_list)
-        return await self.controllers()
+    async def change_community(self, edit) -> dict:
+        edit(self.data)
+        return await self.community()
+
+    async def leave_guild(self, guild_id: str) -> dict:
+        self.left = guild_id
+        return await self.community()
+
+    async def search_users(self, query: str) -> dict:
+        self.searched = query
+        return {"results": [{"id": "123456789012345678", "name": "Printer Owner"}]}
 
 
 def test_the_page_reaches_the_running_bot_through_its_socket(tmp_path):
@@ -124,20 +132,74 @@ def test_the_socket_sits_next_to_the_config_without_a_comms_folder(tmp_path):
     assert web_api.socket_path(tmp_path / "mooncord.cfg") == Path(tmp_path) / "mooncord.sock"
 
 
-def test_controllers_are_added_and_removed_through_the_bot(tmp_path):
+def test_servers_and_users_are_changed_through_the_bot(tmp_path):
     config_file = tmp_path / "mooncord.cfg"
+    bot = Bot()
+    bot.data = {}
+    user, other = "123456789012345678", "223456789012345678"
+
+    async def save(params):
+        return await web_api.handle("community.save", params, config_file, bot)
+
+    async def run():
+        return [
+            await save({"list": "controllers", "add": user}),
+            await save({"list": "controllers", "add": user}),
+            await save({"list": "admin_roles", "add": other}),
+            await save({"list": "notify", "add": other}),
+            await save({"channel": {"guild": user, "channel": other, "on": True}}),
+            await save({"list": "controllers", "add": "printer_owner"}),
+            await save({"list": "everyone", "add": user}),
+            await save({"list": "controllers", "remove": user}),
+            await save({"channel": {"guild": user, "channel": other, "on": False}}),
+            await save({"leave": user}),
+            await web_api.handle("community", {}, config_file, None),
+        ]
+
+    added, twice, role, notify, channel, wrong, unknown, removed, channel_off, left, offline = asyncio.run(run())
+    assert added["controllers"] == twice["controllers"] == [{"id": user, "name": ""}]
+    assert role["admin_roles"] == [{"id": other, "name": ""}]
+    assert notify["notify"] == [{"id": other, "name": ""}]
+    assert channel["guilds"][0]["broadcast"] == [other]
+    assert wrong["field"] == "controllers" and unknown["field"] == "community"
+    assert removed["controllers"] == []
+    assert channel_off["guilds"][0]["broadcast"] == []
+    assert bot.left == user and left["online"]
+    assert offline is None  # Moonraker's component changes its database itself
+
+
+def test_the_stored_view_needs_no_bot():
+    view = web_api.stored_view({"guilds": {"1": {"broadcast_channels": ["2"]}}, "notify": ["3"],
+                                "permissions": {"controllers": ["4"], "admins": {"users": [], "roles": ["5"]}}})
+    assert view["online"] is False
+    assert view["guilds"] == [{"id": "1", "name": "", "icon": "", "members": 0, "channels": [], "roles": [], "broadcast": ["2"]}]
+    assert [view[name][0]["id"] for name in ("controllers", "admin_roles", "notify")] == ["4", "5", "3"]
+    assert view["admin_users"] == []
+
+
+def test_user_search_goes_to_the_bot(tmp_path):
     bot = Bot()
 
     async def run():
-        added = await web_api.handle("controllers.save", {"add": "123456789012345678"}, config_file, bot)
-        twice = await web_api.handle("controllers.save", {"add": "123456789012345678"}, config_file, bot)
-        wrong = await web_api.handle("controllers.save", {"add": "printer_owner"}, config_file, bot)
-        removed = await web_api.handle("controllers.save", {"remove": "123456789012345678"}, config_file, bot)
-        offline = await web_api.handle("controllers", {}, config_file, None)
-        return added, twice, wrong, removed, offline
+        return (await web_api.handle("community.search", {"query": "prin" + "t" * 200}, tmp_path / "mooncord.cfg", bot),
+                await web_api.handle("community.search", {"query": "print"}, tmp_path / "mooncord.cfg", None))
 
-    added, twice, wrong, removed, offline = asyncio.run(run())
-    assert added == twice == {"controllers": [{"id": "123456789012345678", "name": ""}]}
-    assert wrong["field"] == "controllers"
-    assert removed == {"controllers": []}
-    assert offline is None  # Moonraker's component changes its database itself
+    found, offline = asyncio.run(run())
+    assert found["results"][0]["name"] == "Printer Owner"
+    assert len(bot.searched) == 100  # the query is cut short
+    assert offline is None  # without Mooncord there is nobody to ask Discord
+
+
+def test_a_snapshot_is_made_small_for_the_page():
+    import base64
+    from io import BytesIO
+    from PIL import Image
+    from mooncord.discord_bot import snapshot_preview
+
+    picture = BytesIO()
+    Image.new("RGB", (2592, 1944), (10, 120, 200)).save(picture, format="PNG")
+    preview = snapshot_preview(picture.getvalue())
+    assert (preview["width"], preview["height"]) == (2592, 1944)  # the webcam's own size
+    assert preview["image"].startswith("data:image/jpeg;base64,")
+    with Image.open(BytesIO(base64.b64decode(preview["image"].split(",", 1)[1]))) as small:
+        assert small.size == (960, 720)

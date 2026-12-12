@@ -22,6 +22,7 @@ import asyncio
 from pathlib import Path
 import shutil
 import sys
+import time
 from urllib.parse import parse_qs, urlsplit
 
 from aiohttp import web
@@ -31,7 +32,7 @@ PAGE = ROOT / "web" / "dist" / "index.html"
 SANDBOX = ROOT / "web" / ".dev" / "mooncord.cfg"
 sys.path.insert(0, str(ROOT))
 
-from mooncord import settings_page, web_api  # noqa: E402
+from mooncord import discord_bot, settings_page, web_api  # noqa: E402
 FAKE_INVITE = ("https://discord.com/oauth2/authorize?client_id=123456789012345678"
                "&permissions=3422944320&scope=bot%20applications.commands")
 STATES = ("ready", "offline", "missing", "locked", "broken")
@@ -59,17 +60,231 @@ class FakeBot:
     async def macros(self) -> list[str]:
         return settings_page.macro_names(FAKE_OBJECTS)
 
-    async def controllers(self) -> list[dict]:
-        return [{"id": user, "name": FAKE_NAMES.get(user, "")} for user in sorted(FAKE_CONTROLLERS)]
+    async def community(self, left: str = "") -> dict:
+        view = web_api.stored_view(FAKE_DATA)
+        roles = {role["id"]: role["name"] for guild in FAKE_GUILDS for role in guild["roles"]}
+        for name in web_api.LISTS:
+            view[name] = [{**item, "name": roles.get(item["id"], "")} if name == "admin_roles"
+                          else FAKE_MEMBERS.get(item["id"], {**item, "missing": True}) for item in view[name]]
+        stored = FAKE_DATA["guilds"]
+        guilds = [{**guild, "broadcast": [str(item) for item in stored.get(guild["id"], {}).get("broadcast_channels", [])]}
+                  for guild in FAKE_GUILDS if guild["id"] != left]
+        return {**view, "online": True, "invite_url": FAKE_INVITE, "guilds": guilds}
 
-    async def set_controllers(self, edit) -> list[dict]:
-        FAKE_CONTROLLERS[:] = edit(FAKE_CONTROLLERS)
-        return await self.controllers()
+    async def change_community(self, edit) -> dict:
+        edit(FAKE_DATA)
+        return await self.community()
+
+    async def search_users(self, query: str) -> dict:
+        query = query.strip().lstrip("@").lower()
+        if query.isdigit() and 15 <= len(query) <= 21:
+            if query == "999999999999999999":
+                return {"results": [], "error": "There is no Discord user with this ID."}
+            return {"results": [FAKE_MEMBERS.get(query) or {"id": query, "name": "someone_else", "username": "someone_else",
+                                                            "avatar": "", "servers": []}]}
+        if len(query) < 2:
+            return {"results": []}
+        return {"results": [member for member in FAKE_MEMBERS.values()
+                            if member["username"].startswith(query) or member["name"].lower().startswith(query)][:10]}
+
+    async def snapshot(self, name: str = "") -> dict:
+        """A made-up picture; the snapshot settings count (off, commands before and after, delays)."""
+        snapshot = settings_page.effective(self.config_file).get("snapshot", {})
+        names = [cam["name"] for cam in FAKE_CAMS if cam["enabled"]]
+        answer = {"webcams": names, "active": names[0] if names else ""}
+        if not names:
+            return {**answer, "webcam": "", "error": "Moonraker has no webcam: add one in Mainsail or Fluidd (Settings → Webcams)."}
+        name = name if name in names else names[0]
+        if str(snapshot.get("enabled", "true")).strip().lower() == "false":
+            return {**answer, "webcam": name, "error": "Webcam pictures are off."}
+        if name == "broken-cam":
+            return {**answer, "webcam": name, "error": "No picture from http://127.0.0.1/webcam2/?action=snapshot: "
+                                                       "the webcam returned HTTP 503 (text/html)"}
+        started = time.monotonic()
+        for phase in ("before", "after"):
+            if str(snapshot.get(f"enable_{phase}_snapshot_commands", "")).lower() == "true":
+                tasks = snapshot.get(f"{phase}_snapshot_commands") or []
+                print(f"(pretend) {phase} the picture: {tasks if isinstance(tasks, list) else [tasks]}", flush=True)
+                await asyncio.sleep(min(float(snapshot.get(f"delay_{phase}_snapshot_commands") or 0), 3000) / 1000)
+        data = fake_picture(name)
+        renderer = str(snapshot.get("backend", "pillow")).strip().lower()
+        renderer = "pillow (gm is not installed)" if renderer in {"graphicsmagick", "gm"} else renderer
+        return {**answer, **discord_bot.snapshot_preview(data), "webcam": name, "bytes": len(data), "renderer": renderer,
+                "seconds": round(time.monotonic() - started, 1)}
+
+    async def leave_guild(self, guild_id: str) -> dict:
+        print(f"(pretend) left server {guild_id}", flush=True)
+        FAKE_GUILDS[:] = [guild for guild in FAKE_GUILDS if guild["id"] != guild_id]
+        return await self.community()
 
 
-# The made-up bot's controllers (Mooncord keeps them in Moonraker's database).
-FAKE_CONTROLLERS = ["123456789012345678"]
-FAKE_NAMES = {"123456789012345678": "printer_owner"}
+# Moonraker's webcams as /server/webcams/list gives them; the pictures come from /webcam…/ below.
+FAKE_CAMS = [
+    {"name": "printer-cam", "location": "printer", "service": "mjpegstreamer-adaptive", "enabled": True,
+     "icon": "mdiWebcam", "target_fps": 15, "target_fps_idle": 5, "stream_url": "/webcam/?action=stream",
+     "snapshot_url": "/webcam/?action=snapshot", "flip_horizontal": False, "flip_vertical": False, "rotation": 0,
+     "aspect_ratio": "16:9", "extra_data": {}, "source": "database", "uid": "6a3e1c2e-0000-4000-8000-000000000001"},
+    {"name": "nozzle-cam", "location": "printer", "service": "webrtc-camerastreamer", "enabled": True,
+     "icon": "mdiWebcam", "target_fps": 30, "target_fps_idle": 5, "stream_url": "/webcam2/webrtc",
+     "snapshot_url": "/webcam2/?action=snapshot", "flip_horizontal": True, "flip_vertical": False, "rotation": 90,
+     "aspect_ratio": "4:3", "extra_data": {}, "source": "database", "uid": "6a3e1c2e-0000-4000-8000-000000000002"},
+    {"name": "broken-cam", "location": "printer", "service": "mjpegstreamer", "enabled": True,
+     "icon": "mdiWebcam", "target_fps": 15, "target_fps_idle": 5, "stream_url": "/webcam3/?action=stream",
+     "snapshot_url": "/webcam3/?action=snapshot", "flip_horizontal": False, "flip_vertical": False, "rotation": 0,
+     "aspect_ratio": "4:3", "extra_data": {}, "source": "config", "uid": "6a3e1c2e-0000-4000-8000-000000000003"},
+]
+
+
+def fake_picture(name: str) -> bytes:
+    """A stand-in webcam picture: a dark print bed with the webcam's name and the time."""
+    from io import BytesIO
+    from PIL import Image, ImageDraw
+
+    image = Image.new("RGB", (1280, 720), (24, 26, 30))
+    draw = ImageDraw.Draw(image)
+    for x in range(0, 1280, 64):
+        draw.line([(x, 360), (640 + (x - 640) * 2, 720)], fill=(52, 56, 62), width=2)
+    for y in range(400, 720, 40):
+        draw.line([(0, y), (1280, y)], fill=(52, 56, 62), width=2)
+    draw.rectangle([520, 300, 760, 420], fill=(46, 160, 120))
+    draw.text((40, 40), f"{name} · {time.strftime('%H:%M:%S')}", fill=(230, 230, 230), font_size=40)
+    output = BytesIO()
+    image.save(output, format="JPEG", quality=85)
+    return output.getvalue()
+
+
+# The made-up bot's data (Mooncord keeps it in Moonraker's database) and the servers it is on.
+FAKE_DATA = {
+    "guilds": {"900000000000000001": {"broadcast_channels": ["910000000000000007", "910000000000000008"]}}, "invite_url": FAKE_INVITE,
+    "notify": ["223456789012345678"],
+    "permissions": {"controllers": ["123456789012345678"],
+                    "admins": {"users": ["323456789012345678"], "roles": ["920000000000000001"]}},
+}
+FAKE_MEMBERS = {member["id"]: member for member in (
+    {"id": f"{index}23456789012345678", "name": name, "username": username, "avatar": "", "servers": servers}
+    for index, (name, username, servers) in enumerate([
+        ("Printer Owner", "printer_owner", ["Print Farm", "Friends"]), ("Night Owl", "night_owl", ["Print Farm"]),
+        ("Flatmate", "flatmate", ["Friends"]), ("Nina", "nina.prints", ["Print Farm"]), ("Nico", "nicolas_v", ["Print Farm"]),
+        ("Ninja Turtle", "nin_turtle", ["Friends"]), ("Paula", "paula_pla", ["Print Farm", "Friends"]),
+        ("Peter", "petg_peter", ["Print Farm"]), ("Fluffy Benchy", "benchy", ["Print Farm"]),
+    ], 1))}
+FAKE_GUILDS = [
+    {"id": "900000000000000001", "name": "Print Farm", "icon": "", "members": 12,
+     "channels": [{"id": f"9100000000000000{index:02}", "name": name, "category": category}
+                  for index, (category, name) in enumerate(
+                      [("", "rules"), ("", "announcements"), ("Text", "general"), ("Text", "off-topic"), ("Text", "memes"),
+                       ("Text", "help"), ("Printers", "printer-status"), ("Printers", "timelapses"),
+                       ("Printers", "failed-prints"), ("Printers", "voron-build-log"), ("Printers", "klipper-config"),
+                       ("Filament", "spool-deals"), ("Filament", "drying"), ("Filament", "colour-swaps"),
+                       ("Archive", "old-printer"), ("Archive", "2024-builds"), ("Archive", "bed-mesh-graveyard")], 1)],
+     "roles": [{"id": "920000000000000001", "name": "Makers", "colour": "#2ecc71"},
+               {"id": "920000000000000002", "name": "Moderators", "colour": "#e67e22"}]},
+    {"id": "900000000000000002", "name": "Friends", "icon": "", "members": 5,
+     "channels": [{"id": "930000000000000001", "name": "chat", "category": ""}],
+     "roles": [{"id": "940000000000000001", "name": "Everyone else", "colour": ""}]},
+]
+
+
+def moonraker_error(message: str, status: int = 400) -> web.Response:
+    return web.json_response({"error": {"code": status, "message": message}}, status=status)
+
+
+def fake_webcam_api() -> list:
+    """Moonraker's webcam API (components/webcam.py) on FAKE_CAMS, with its refusals."""
+    import uuid
+
+    def find(args: dict) -> dict | None:
+        if "uid" in args:
+            return next((cam for cam in FAKE_CAMS if cam["uid"] == args["uid"]), None)
+        return next((cam for cam in FAKE_CAMS if cam["name"] == args.get("name")), None)
+
+    def typed(cam: dict, args: dict) -> None:
+        for key, value in args.items():
+            if key in {"uid", "source"} or key not in cam:
+                continue
+            if isinstance(cam[key], bool):
+                value = value if isinstance(value, bool) else str(value).lower() in {"true", "1"}
+            elif isinstance(cam[key], int):
+                value = int(value)
+            cam[key] = value
+
+    async def listing(request: web.Request) -> web.Response:
+        return web.json_response({"result": {"webcams": FAKE_CAMS}})
+
+    async def item(request: web.Request) -> web.Response:
+        args = dict(request.query)
+        if request.can_read_body:
+            args.update(await request.json())
+        cam = find(args)
+        if request.method == "GET":
+            return web.json_response({"result": {"webcam": cam}}) if cam else moonraker_error("Webcam not found", 404)
+        if request.method == "DELETE":
+            if cam is None:
+                return moonraker_error("Webcam not found", 404)
+            if cam["source"] == "config":
+                return moonraker_error(f"Cannot delete webcam '{cam['name']}' sourced from Moonraker configuration")
+            FAKE_CAMS.remove(cam)
+            return web.json_response({"result": {"webcam": cam}})
+        if cam is None and "uid" in args:
+            return moonraker_error(f"Webcam with UID {args['uid']} not found", 404)
+        if cam is not None:
+            if cam["source"] == "config":
+                return moonraker_error(f"Cannot overwrite webcam '{cam['name']}' sourced from Moonraker configuration")
+            if args.get("name", cam["name"]) != cam["name"] and find({"name": args["name"]}):
+                return moonraker_error(f"Cannot rename webcam from '{cam['name']}' to '{args['name']}'.  "
+                                       f"Webcam with requested name '{args['name']}' already exists.")
+            typed(cam, args)
+        else:
+            for key in ("name", "stream_url"):
+                if not args.get(key):
+                    return moonraker_error(f"No data for argument: {key}")
+            cam = {**FAKE_CAMS[0], "extra_data": {}, "source": "database", "uid": str(uuid.uuid4()),
+                   "rotation": 0, "flip_horizontal": False, "flip_vertical": False, "snapshot_url": "", "enabled": True}
+            typed(cam, args)
+            FAKE_CAMS.append(cam)
+        print(f"(pretend) Moonraker saved webcam {cam['name']}", flush=True)
+        return web.json_response({"result": {"webcam": cam}})
+
+    async def test(request: web.Request) -> web.Response:
+        cam = find(dict(request.query))
+        if cam is None:
+            return moonraker_error("Webcam not found", 404)
+        return web.json_response({"result": {"name": cam["name"], "snapshot_reachable": cam["name"] != "broken-cam",
+                                             "snapshot_url": f"http://127.0.0.1{cam['snapshot_url']}",
+                                             "stream_url": f"http://127.0.0.1{cam['stream_url']}"}})
+
+    async def picture(request: web.Request) -> web.Response:
+        """A webcam's picture: /webcam/ is printer-cam, /webcam2/ nozzle-cam; /webcam3/ is broken."""
+        folder = request.match_info["folder"]
+        if folder == "webcam3":
+            return web.Response(status=503, text="<h1>503 camera not ready</h1>", content_type="text/html")
+        name = next((cam["name"] for cam in FAKE_CAMS if cam["snapshot_url"].startswith(f"/{folder}/")), folder)
+        return web.Response(body=fake_picture(name), content_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+    return [web.get("/server/webcams/list", listing), web.route("*", "/server/webcams/item", item),
+            web.post("/server/webcams/test", test), web.get(r"/{folder:webcam\d*}/{tail:.*}", picture)]
+
+
+def moonraker_proxy(config_file: Path) -> list:
+    """With --mooncord: Moonraker's webcam API and the webcam pictures come from the real Moonraker (the one in
+    mooncord.cfg), so the page edits the real webcams."""
+    from aiohttp import ClientSession, ClientTimeout
+
+    connection = settings_page.effective(config_file).get("connection", {})
+    base = str(connection.get("moonraker_url") or "http://127.0.0.1").rstrip("/")
+    token = str(connection.get("moonraker_token") or "")
+
+    async def forward(request: web.Request) -> web.Response:
+        headers = {"X-Api-Key": token} if token else {}
+        if request.content_type == "application/json":
+            headers["Content-Type"] = "application/json"
+        async with ClientSession(timeout=ClientTimeout(total=15)) as session:
+            async with session.request(request.method, f"{base}{request.path_qs}", headers=headers,
+                                       data=await request.read() if request.can_read_body else None) as response:
+                return web.Response(body=await response.read(), status=response.status,
+                                    content_type=response.content_type, headers={"Cache-Control": "no-store"})
+
+    return [web.route("*", "/server/webcams/{tail:.*}", forward), web.get(r"/{folder:webcam\d*}/{tail:.*}", forward)]
 
 
 def error_response(state: str) -> web.Response | None:
@@ -121,13 +336,19 @@ def application(config_file: Path, real: bool, delay: float) -> web.Application:
             result = {"invite_url": invite, "service": "MoonCord", "mooncord": status}
         if method == "macros" and result is None:
             result = {"macros": settings_page.macro_names(FAKE_OBJECTS)}
-        if method.startswith("controllers") and result is None:  # like the component: the database
-            if method == "controllers.save":
+        if method == "snapshot" and result is None:
+            result = {"error": "Mooncord has to be running to take a picture."}
+        elif method == "community.search" and result is None:
+            result = {"results": [], "offline": True}  # only Mooncord can ask Discord
+        elif method.startswith("community") and result is None:  # like the component: only the database
+            if method == "community.save":
+                if (params or {}).get("leave"):
+                    return web.json_response({"result": {"error": "Mooncord has to be running to leave a server", "field": "guilds"}})
                 try:
-                    FAKE_CONTROLLERS[:] = web_api.controller_edit(params or {})(FAKE_CONTROLLERS)
+                    web_api.community_edit(params or {})(FAKE_DATA)
                 except settings_page.SettingsError as error:
                     return web.json_response({"result": {"error": str(error), "field": error.field}})
-            result = {"controllers": [{"id": user, "name": ""} for user in sorted(FAKE_CONTROLLERS)]}
+            result = web_api.stored_view(FAKE_DATA)
         return web.json_response({"result": result})
 
     async def page(request: web.Request) -> web.Response:
@@ -151,10 +372,15 @@ def application(config_file: Path, real: bool, delay: float) -> web.Application:
     async def macros(request: web.Request) -> web.Response:
         return await answer(request, "macros")
 
-    async def controllers(request: web.Request) -> web.Response:
+    async def snapshot(request: web.Request) -> web.Response:
+        return await answer(request, "snapshot", {"webcam": request.query.get("webcam", "")})
+
+    async def community(request: web.Request) -> web.Response:
+        if request.method == "GET" and "search" in request.query:
+            return await answer(request, "community.search", {"query": request.query["search"]})
         if request.method == "GET":
-            return await answer(request, "controllers")
-        return await answer(request, "controllers.save", await request.json())
+            return await answer(request, "community")
+        return await answer(request, "community.save", await request.json())
 
     async def icon(request: web.Request) -> web.Response:
         path = settings_page.icon_file(request.query.get("set", ""), request.query.get("name", ""))
@@ -175,8 +401,10 @@ def application(config_file: Path, real: bool, delay: float) -> web.Application:
         web.get("/", home), web.get("/server/mooncord", page), web.get("/server/mooncord/info", info),
         web.get("/server/mooncord/settings", settings), web.post("/server/mooncord/settings", settings),
         web.post("/server/mooncord/buttons", buttons), web.get("/server/mooncord/macros", macros),
-        web.get("/server/mooncord/controllers", controllers), web.post("/server/mooncord/controllers", controllers),
+        web.get("/server/mooncord/community", community), web.post("/server/mooncord/community", community),
+        web.get("/server/mooncord/snapshot", snapshot),
         web.get("/server/mooncord/icon", icon), web.post("/machine/services/restart", restart),
+        *(moonraker_proxy(config_file) if real else fake_webcam_api()),
     ])
     return app
 

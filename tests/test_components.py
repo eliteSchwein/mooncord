@@ -581,3 +581,87 @@ def test_gcode_list_browses_folders(sections):
         assert f"📂 `{long.split('/')[0]}`" in all_texts(back.edits[-1]["view"])
 
     asyncio.run(scenario())
+
+
+class Timed(Interaction):
+    """A press that notes when Discord gets its answer: the button spins until then."""
+
+    def __init__(self, custom_id, events):
+        super().__init__(custom_id)
+        defer = self.response.defer
+
+        async def noted_defer(**kwargs):
+            await defer(**kwargs)
+            events.append("answered")
+
+        self.response.defer = noted_defer
+
+
+def press_light(sections, monkeypatch, macro_seconds: float) -> list[str]:
+    from mooncord import components, console
+    monkeypatch.setattr(console, "ERROR_WINDOW", 0.05)
+    monkeypatch.setattr(components, "ACK_LIMIT", 0.3)
+    sections["button light"] = {"macros": ["LIGHT_ON"], "functions": ["refresh_status"]}
+    router, service, connection = make(sections)
+    events = []
+    call = connection.call
+
+    async def slow_call(method, params=None, timeout=10):
+        if method == "printer.gcode.script":
+            events.append("macro started")
+            await asyncio.sleep(macro_seconds)  # like a macro with a G4 in it
+            events.append("macro done")
+            return "ok"
+        return await call(method, params, timeout)
+
+    async def update_metadata():
+        events.append("snapshot")
+
+    connection.call = slow_call
+    service.job.update_metadata = update_metadata
+    asyncio.run(router.dispatch(Timed("mooncord:button:light", events)))
+    return events
+
+
+def test_a_button_spins_until_its_macro_is_done_then_redraws_its_card(sections, monkeypatch):
+    assert press_light(sections, monkeypatch, 0.15) == ["macro started", "macro done", "answered", "snapshot"]
+
+
+def test_a_long_macro_is_answered_in_time_and_still_waited_for(sections, monkeypatch):
+    # Discord would give up on the button: it is answered at ACK_LIMIT, the snapshot still waits for the macro.
+    assert press_light(sections, monkeypatch, 0.6) == ["macro started", "answered", "macro done", "snapshot"]
+
+
+def test_a_button_without_macros_is_answered_at_once(sections):
+    router, _, _ = make(sections)
+    events = []
+    interaction = Timed("mooncord:button:printjob_refresh", events)
+    asyncio.run(router.dispatch(interaction))
+    assert events[:1] == ["answered"]
+
+
+def test_a_macro_failing_late_counts_as_failed():
+    from mooncord import console
+    from mooncord.console import FAILED, VALID
+
+    class Late:
+        async def call(self, method, params=None, timeout=10):
+            await asyncio.sleep(0.2)
+            if params["script"] == "BROKEN":
+                raise MoonrakerError("Unknown command: BROKEN")
+            return "ok"
+
+    async def run(gcodes):
+        result = await Console(Late()).execute(gcodes)
+        before = (result.state, list(result.successful), len(result.pending))
+        finished = await result.finish()
+        return before, (result.state, result.successful, result.unknown, finished)
+
+    original = console.ERROR_WINDOW
+    console.ERROR_WINDOW = 0.05
+    try:
+        before, after = asyncio.run(run(["LIGHT_ON", "BROKEN"]))
+    finally:
+        console.ERROR_WINDOW = original
+    assert before == (VALID, ["LIGHT_ON", "BROKEN"], 2)  # still running: accepted for now
+    assert after == (FAILED, ["LIGHT_ON"], ["BROKEN"], True)

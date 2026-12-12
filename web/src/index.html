@@ -12,11 +12,11 @@
 <style>{{style}}</style>
 </head>
 <body>
-<div class="app" data-controller="settings restart setup" data-settings-url-value="/server/mooncord/settings"
+<div class="app" data-controller="settings restart setup view" data-settings-url-value="/server/mooncord/settings"
      data-setup-settings-url-value="/server/mooncord/settings" data-setup-info-url-value="/server/mooncord/info"
-     data-setup-controllers-url-value="/server/mooncord/controllers" data-setup-restart-url-value="/machine/services/restart"
+     data-setup-restart-url-value="/machine/services/restart"
      data-restart-url-value="/machine/services/restart" data-settings-state="loading"
-     data-action="settings:saved->restart#suggest buttons:saved->restart#suggest buttons:toast->settings#showToast access:toast->settings#showToast invite:loaded->restart#configure settings:loaded->setup#check setup:finished->settings#reload">
+     data-action="settings:saved->restart#suggest buttons:saved->restart#suggest buttons:toast->settings#showToast community:toast->settings#showToast webcams:toast->settings#showToast invite:loaded->restart#configure settings:loaded->setup#check setup:finished->settings#reload">
   <header class="topbar">
     <a class="icon-button topbar__return" href="/" aria-label="Back to the printer" title="Back to the printer">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2Z"/></svg>
@@ -47,16 +47,24 @@
         Return
       </a>
       <hr class="nav__divider">
+      <a class="nav__link nav__page" href="#servers" data-view-target="link">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3Zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3Zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5Zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5Z"/></svg>
+        Servers &amp; users
+      </a>
+      <span class="nav__heading">Settings</span>
     </nav>
 
     <main class="content">
       <p class="notice notice--offline" data-settings-target="offline" role="status" hidden>
         <strong>Mooncord is not running.</strong> Changes are still saved in mooncord.cfg and used when it starts.
       </p>
-      <div class="groups" data-settings-target="groups">
+      <div class="groups" data-settings-target="groups" data-view-target="settings">
         <div class="card card--loading" aria-hidden="true"><span class="skeleton skeleton--block"></span></div>
         <div class="card card--loading" aria-hidden="true"><span class="skeleton skeleton--block"></span></div>
       </div>
+
+      <div class="groups community" data-controller="community" data-action="view:servers@window->community#show"
+           data-view-target="servers" hidden></div>
 
       <p class="notice notice--page" data-settings-target="problem" role="alert" hidden></p>
 

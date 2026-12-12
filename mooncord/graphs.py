@@ -20,6 +20,28 @@ from .config import ASSETS_DIR
 logger = logging.getLogger(__name__)
 
 FONT_PATH = ASSETS_DIR / "fonts" / "Arial.ttf"
+
+# How smoothly graphs are drawn ([general] graph_quality): a graph is drawn this many times larger and then
+# made small, which smooths its edges and costs time. "balanced" is how each graph was always drawn.
+QUALITIES = ("fast", "balanced", "smooth")
+quality = "balanced"
+
+
+def configure(general: dict) -> None:
+    global quality
+    value = str(general.get("graph_quality", "balanced")).strip().lower()
+    quality = value if value in QUALITIES else "balanced"
+
+
+def _scale(balanced: int) -> int:
+    """How much larger to draw a graph that is drawn `balanced` times larger by default."""
+    if quality == "fast":
+        return 1
+    return max(balanced, 2) if quality == "smooth" else balanced
+
+
+def _small(image: Image.Image, size: tuple[int, int]) -> Image.Image:
+    return image if image.size == size else image.resize(size, Image.LANCZOS)
 GRID = (172, 172, 172, 60)
 LABEL = (128, 128, 128, 255)
 
@@ -98,12 +120,13 @@ def temperature_history(
     peak = max([max(entry[1]) for entry in series] + [max(entry[2], default=0) for entry in series])
     top = max(50, ceil((peak + 10) / 50) * 50)
 
-    left, right, upper, lower = 130, 120 if has_power else 30, 30, 30
-    plot_width, plot_height = 1200, 600
+    s = _scale(1)
+    left, right, upper, lower = 130 * s, (120 if has_power else 30) * s, 30 * s, 30 * s
+    plot_width, plot_height = 1200 * s, 600 * s
     width, height = left + plot_width + right, upper + plot_height + lower
     image = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     draw = ImageDraw.Draw(image, "RGBA")
-    label_font, axis_font = _font(32), _font(28)
+    label_font, axis_font = _font(32 * s), _font(28 * s)
 
     def y(value: float, maximum: float) -> float:
         return upper + plot_height - max(0.0, min(value, maximum)) / maximum * plot_height
@@ -117,10 +140,10 @@ def temperature_history(
         line_y = y(value, top)
         layer_line = [(left, line_y), (left + plot_width, line_y)]
         grid_lines.append(layer_line)
-        draw.text((left - 12, line_y), str(value), font=axis_font, fill=LABEL, anchor="rm")
+        draw.text((left - 12 * s, line_y), str(value), font=axis_font, fill=LABEL, anchor="rm")
     if has_power:
         for percent in range(0, 101, 25):
-            draw.text((left + plot_width + 12, y(percent / 100, 1.0)), str(percent), font=axis_font, fill=LABEL, anchor="lm")
+            draw.text((left + plot_width + 12 * s, y(percent / 100, 1.0)), str(percent), font=axis_font, fill=LABEL, anchor="lm")
 
     def layer(paint) -> None:
         # Pillow replaces pixels instead of blending translucent shapes, so every translucent
@@ -129,7 +152,7 @@ def temperature_history(
         paint(ImageDraw.Draw(overlay))
         image.alpha_composite(overlay)
 
-    layer(lambda canvas: [canvas.line(line, fill=GRID, width=2) for line in grid_lines])
+    layer(lambda canvas: [canvas.line(line, fill=GRID, width=2 * s) for line in grid_lines])
     for _sensor, temperatures, targets, powers, colour in series:
         if targets and max(targets) > 0:
             points = [(x(index, len(targets)), y(value, top)) for index, value in enumerate(targets)]
@@ -138,28 +161,28 @@ def temperature_history(
 
             def dashes(canvas, points=points, colour=colour) -> None:
                 for start in range(0, len(points) - 1, 8):
-                    canvas.line(points[start:start + 5], fill=rgba(colour, 110), width=3)
+                    canvas.line(points[start:start + 5], fill=rgba(colour, 110), width=3 * s)
 
             layer(dashes)
         if powers and max(powers) > 0:
             points = [(x(index, len(powers)), y(value, 1.0)) for index, value in enumerate(powers)]
-            layer(lambda canvas, points=points, colour=colour: canvas.line(points, fill=rgba(colour, 90), width=2))
+            layer(lambda canvas, points=points, colour=colour: canvas.line(points, fill=rgba(colour, 90), width=2 * s))
     # The temperature lines last, on top of every target area and power line.
     for _sensor, temperatures, _targets, _powers, colour in series:
         points = [(x(index, len(temperatures)), y(value, top)) for index, value in enumerate(temperatures)]
-        draw.line(points, fill=rgba(colour), width=5, joint="curve")
+        draw.line(points, fill=rgba(colour), width=5 * s, joint="curve")
 
     # No legend: each sensor's colour is shown beside it on the card.
-    vertical = Image.new("RGBA", (plot_height, 50), (0, 0, 0, 0))
-    ImageDraw.Draw(vertical).text((plot_height / 2, 25), labels.get("temperature", "°C"),
+    vertical = Image.new("RGBA", (plot_height, 50 * s), (0, 0, 0, 0))
+    ImageDraw.Draw(vertical).text((plot_height / 2, 25 * s), labels.get("temperature", "°C"),
                                   font=label_font, fill=LABEL, anchor="mm")
     image.alpha_composite(vertical.rotate(90, expand=True), (0, upper))
     if has_power:
-        vertical = Image.new("RGBA", (plot_height, 50), (0, 0, 0, 0))
-        ImageDraw.Draw(vertical).text((plot_height / 2, 25), labels.get("power", "%"),
+        vertical = Image.new("RGBA", (plot_height, 50 * s), (0, 0, 0, 0))
+        ImageDraw.Draw(vertical).text((plot_height / 2, 25 * s), labels.get("power", "%"),
                                       font=label_font, fill=LABEL, anchor="mm")
-        image.alpha_composite(vertical.rotate(270, expand=True), (width - 50, upper))
-    return _png(image)
+        image.alpha_composite(vertical.rotate(270, expand=True), (width - 50 * s, upper))
+    return _png(_small(image, (width // s, height // s)))
 
 
 @_logged(lambda stats, *args, **kwargs: f"history graph ({sum(c for c in stats.values() if c > 0)} jobs)")
@@ -169,7 +192,7 @@ def history_donut(stats: dict[str, int], colors: dict[str, str]) -> bytes | None
     if total <= 0:
         return None
     size, ring, margin = 800, 200, 4  # fills its square: Discord shows it as a small thumbnail
-    scale = 2
+    scale = _scale(2)
     image = Image.new("RGBA", (size * scale, size * scale), (0, 0, 0, 0))
     draw = ImageDraw.Draw(image)
     box = [margin * scale, margin * scale, (size - margin) * scale, (size - margin) * scale]
@@ -183,7 +206,7 @@ def history_donut(stats: dict[str, int], colors: dict[str, str]) -> bytes | None
         angle += sweep
     inner = (margin + ring) * scale
     draw.ellipse([inner, inner, size * scale - inner, size * scale - inner], fill=(0, 0, 0, 0))
-    image = image.resize((size, size), Image.LANCZOS)
+    image = _small(image, (size, size))
     draw = ImageDraw.Draw(image)
     draw.text((size / 2, size / 2), str(total), font=_font(170), fill=LABEL, anchor="mm")
     return _png(image)
@@ -209,28 +232,30 @@ def exclude_map(
     max_x = float(axis_maximum[0]) if axis_maximum else max(x for _, points in polygons for x, _ in points)
     max_y = float(axis_maximum[1]) if axis_maximum else max(y for _, points in polygons for _, y in points)
     span_x, span_y = max(1.0, max_x - min_x), max(1.0, max_y - min_y)
+    s = _scale(1)
     size = 900
-    scale = size / max(span_x, span_y)
-    width, height = int(span_x * scale) + 40, int(span_y * scale) + 40
+    scale = size * s / max(span_x, span_y)
+    out_width, out_height = int(span_x * size / max(span_x, span_y)) + 40, int(span_y * size / max(span_x, span_y)) + 40
+    width, height = out_width * s, out_height * s
     image = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     draw = ImageDraw.Draw(image)
-    draw.rounded_rectangle([0, 0, width - 1, height - 1], 24, fill=rgba(colors.get("exclude_background", "3e4147")))
+    draw.rounded_rectangle([0, 0, width - 1, height - 1], 24 * s, fill=rgba(colors.get("exclude_background", "3e4147")))
     border = rgba(colors.get("exclude_border", "000000"))
-    font = _font(26)
+    font = _font(26 * s)
     for name, points in polygons:
-        scaled = [(20 + (x - min_x) * scale, height - 20 - (y - min_y) * scale) for x, y in points]
+        scaled = [(20 * s + (x - min_x) * scale, height - 20 * s - (y - min_y) * scale) for x, y in points]
         if name in excluded:
             fill = colors.get("exclude_excluded", "282a2e")
         elif name in (current, selected):
             fill = colors.get("exclude_active", "0099ff")
         else:
             fill = colors.get("exclude_inactive", "686d75")
-        draw.polygon(scaled, fill=rgba(fill), outline=border, width=3)
+        draw.polygon(scaled, fill=rgba(fill), outline=border, width=3 * s)
         if name == selected:
             center = (sum(x for x, _ in scaled) / len(scaled), sum(y for _, y in scaled) / len(scaled))
             draw.text(center, name[:30], font=font, fill=(255, 255, 255, 255), anchor="mm",
-                      stroke_width=3, stroke_fill=(0, 0, 0, 255))
-    return _png(image)
+                      stroke_width=3 * s, stroke_fill=(0, 0, 0, 255))
+    return _png(_small(image, (out_width, out_height)))
 
 
 RING_TRACK = (128, 128, 128, 70)
@@ -244,7 +269,7 @@ def ring_chart(rings: list[tuple[float | None, str]]) -> bytes | None:
     """
     if not rings:
         return None
-    size, scale = 144, 4
+    size, scale = 144, max(2, _scale(4))  # shown twice as large: never drawn smaller than that
     image = Image.new("RGBA", (size * scale, size * scale), (0, 0, 0, 0))
     draw = ImageDraw.Draw(image)
     count = len(rings)
@@ -260,8 +285,7 @@ def ring_chart(rings: list[tuple[float | None, str]]) -> bytes | None:
         if fraction is not None and fraction > 0:
             sweep = 360 * min(1.0, fraction)
             draw.arc(box, -90, -90 + sweep, fill=rgba(colour), width=width * scale)
-    image = image.resize((size * 2, size * 2), Image.LANCZOS)
-    return _png(image)
+    return _png(_small(image, (size * 2, size * 2)))
 
 
 GAUGE_ACCENT = (33, 150, 243, 255)  # moondash's accent
@@ -274,7 +298,7 @@ GAUGE_MINOR = (150, 150, 150, 140)
 def gauge(value: float, kind: str = "speed", caption: str = "") -> bytes:
     """A dial like moondash's: `speed` is its PercentGauge (0–500 %, red above 300 %), `flow` its
     RangeGauge (50–150 % around 100 %, red below 80 % and above 120 %)."""
-    scale = 4
+    scale = _scale(4)
     width, height, cx, cy, radius = 320, 230, 160, 125, 109
     start, end = 150.0, 390.0
     image = Image.new("RGBA", (width * scale, height * scale), (0, 0, 0, 0))
@@ -349,7 +373,7 @@ def gauge(value: float, kind: str = "speed", caption: str = "") -> bytes:
     draw.text((cx * scale, 167 * scale), f"{value:g}%", font=_font(31 * scale), fill=LABEL, anchor="mm")
     if caption:  # which dial this is, below the readout
         draw.text((cx * scale, 205 * scale), caption, font=_font(20 * scale), fill=GAUGE_TICK, anchor="mm")
-    return _png(image.resize((width, height), Image.LANCZOS))
+    return _png(_small(image, (width, height)))
 
 
 # The file cards' images have no background of their own and mid-grey tiles with white text,

@@ -3,6 +3,7 @@
 import asyncio
 from io import BytesIO
 import logging
+import shutil
 
 from aiohttp import ClientError, ClientSession, ClientTimeout
 
@@ -13,6 +14,11 @@ from .moonraker import MoonrakerError
 logger = logging.getLogger(__name__)
 
 SNAPSHOT_LIMIT = 8_000_000
+# [snapshot] backend: what turns, mirrors and resizes the webcam's picture. graphicsmagick and ffmpeg are
+# programs on the printer (gm, ffmpeg); without them Pillow does it. none posts the picture as it comes.
+RENDERERS = ("pillow", "graphicsmagick", "ffmpeg", "none")
+PROGRAMS = {"graphicsmagick": "gm", "ffmpeg": "ffmpeg"}
+RENDER_TIMEOUT = 20
 
 
 class Webcams:
@@ -22,6 +28,8 @@ class Webcams:
         self.entries: dict[str, dict] = {}
         self.active = ""
         self.snapshot = section(sections, "snapshot")
+        self.last_error = ""  # why the last capture gave no picture, for the settings page
+        self.last_renderer = ""  # what really rendered the last picture, and why if it is not the chosen one
 
     async def refresh(self) -> None:
         entries: dict[str, dict] = {}
@@ -74,38 +82,81 @@ class Webcams:
 
     @property
     def enabled(self) -> bool:
-        return self.snapshot.get("backend", "") != "none"
+        return get_bool(self.snapshot, "enabled", True)
 
-    async def capture(self) -> bytes | None:
-        """Return the active webcam's snapshot as image bytes, or None when it is unavailable."""
+    @property
+    def renderer(self) -> str:
+        """The chosen renderer (RENDERERS); Mooncord 1's sharp and jimp are Pillow now."""
+        value = str(self.snapshot.get("backend", "pillow")).strip().lower()
+        value = {"gm": "graphicsmagick", "sharp": "pillow", "jimp": "pillow"}.get(value, value)
+        return value if value in RENDERERS else "pillow"
+
+    async def capture(self, name: str | None = None) -> bytes | None:
+        """Return the snapshot of the webcam called `name` (else the active one) as image bytes, or None when it
+        is unavailable (`last_error` says why)."""
+        self.last_error = ""
         if not self.enabled:
+            self.last_error = "Webcam pictures are off."
             return None
-        webcam = self.entries.get(self.active)
-        if webcam is None or not isinstance(webcam.get("snapshot_url"), str) or not webcam["snapshot_url"]:
+        webcam = self.entries.get(name or self.active)
+        if webcam is None:
+            self.last_error = "Moonraker has no webcam: add one in Mainsail or Fluidd (Settings → Webcams)."
+            return None
+        if not isinstance(webcam.get("snapshot_url"), str) or not webcam["snapshot_url"]:
+            self.last_error = f"The webcam {webcam.get('name')} has no snapshot URL."
             return None
         url = webcam["snapshot_url"]
         if url.startswith("/"):
             url = f"{self.connection.client.config.url}{url}"
         await self._run_tasks("before")
         try:
-            async with ClientSession(timeout=ClientTimeout(total=5)) as session:
-                async with session.get(url) as response:
-                    if response.status != 200 or not response.content_type.startswith("image"):
-                        raise ValueError(f"the webcam returned HTTP {response.status} ({response.content_type})")
-                    # read(n) returns as soon as *some* data arrived; collect until the end.
-                    chunks, size = [], 0
-                    async for chunk in response.content.iter_chunked(65536):
-                        size += len(chunk)
-                        if size > SNAPSHOT_LIMIT:
-                            raise ValueError("the snapshot is too large")
-                        chunks.append(chunk)
-                    data = b"".join(chunks)
+            data = await self._fetch(url)
         except (ClientError, OSError, asyncio.TimeoutError, ValueError) as error:
             logger.warning("Could not capture webcam %s: %s", webcam.get("name"), error)
+            self.last_error = f"No picture from {url}: {error or type(error).__name__}"
             return None
         finally:
             await self._run_tasks("after")
-        return await asyncio.to_thread(_transform, data, webcam)
+        return await self.render(data, webcam)
+
+    async def render(self, data: bytes, webcam: dict) -> bytes:
+        """The picture as the chosen renderer makes it; Pillow when that renderer cannot (`last_renderer`)."""
+        renderer = self.renderer
+        self.last_renderer = renderer
+        if renderer == "none":
+            return data
+        plan = await asyncio.to_thread(_plan, data, webcam, self.snapshot)
+        if plan is None:
+            self.last_renderer = "untouched: nothing to turn, mirror or make smaller"
+            return data  # as the webcam sent it
+        if renderer in PROGRAMS:
+            program = shutil.which(PROGRAMS[renderer])
+            if program is None:
+                self.last_renderer = f"pillow ({PROGRAMS[renderer]} is not installed)"
+                logger.warning("The %s renderer needs %s on the printer: using Pillow", renderer, PROGRAMS[renderer])
+            else:
+                command = _gm_command(program, plan) if renderer == "graphicsmagick" else _ffmpeg_command(program, plan)
+                try:
+                    return await _run(command, data)
+                except (OSError, asyncio.TimeoutError, ValueError) as error:
+                    self.last_renderer = f"pillow ({renderer} failed: {error})"
+                    logger.warning("The %s renderer failed, using Pillow: %s", renderer, error)
+        return await asyncio.to_thread(_transform, data, webcam, self.snapshot)
+
+    @staticmethod
+    async def _fetch(url: str) -> bytes:
+        async with ClientSession(timeout=ClientTimeout(total=5)) as session:
+            async with session.get(url) as response:
+                if response.status != 200 or not response.content_type.startswith("image"):
+                    raise ValueError(f"the webcam returned HTTP {response.status} ({response.content_type})")
+                # read(n) returns as soon as *some* data arrived; collect until the end.
+                chunks, size = [], 0
+                async for chunk in response.content.iter_chunked(65536):
+                    size += len(chunk)
+                    if size > SNAPSHOT_LIMIT:
+                        raise ValueError("the snapshot is too large")
+                    chunks.append(chunk)
+                return b"".join(chunks)
 
     async def _run_tasks(self, phase: str) -> None:
         if not get_bool(self.snapshot, f"enable_{phase}_snapshot_commands"):
@@ -128,14 +179,20 @@ class Webcams:
         await asyncio.sleep(delay)
 
 
-def _transform(data: bytes, webcam: dict) -> bytes:
+def _transform(data: bytes, webcam: dict, snapshot: dict | None = None) -> bytes:
+    """The Pillow renderer: the webcam's picture turned and mirrored like the webcam is set up, and no wider
+    than [snapshot] max_width; untouched when none of that is needed. An edited picture becomes a JPEG of
+    [snapshot] quality."""
+    snapshot = snapshot or {}
     flip_h = str(webcam.get("flip_horizontal", "")).lower() == "true"
     flip_v = str(webcam.get("flip_vertical", "")).lower() == "true"
     try:
         rotation = int(float(webcam.get("rotation") or 0)) % 360
     except (TypeError, ValueError):
         rotation = 0
-    if not (flip_h or flip_v or rotation):
+    max_width = int(get_float(snapshot, "max_width", 0))
+    quality = min(100, max(10, int(get_float(snapshot, "quality", 90))))
+    if not (flip_h or flip_v or rotation or max_width > 0):
         return data
     try:
         from PIL import Image
@@ -151,9 +208,88 @@ def _transform(data: bytes, webcam: dict) -> bytes:
                 image = image.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
             if rotation:
                 image = image.rotate(-rotation, expand=True)
+            smaller = max_width > 0 and image.width > max_width
+            if smaller:
+                image = image.resize((max_width, max(1, round(image.height * max_width / image.width))), Image.LANCZOS)
+            if not (flip_h or flip_v or rotation or smaller):
+                return data  # small enough already, and nothing else to do: as the webcam sent it
             output = BytesIO()
-            image.convert("RGB").save(output, format="JPEG", quality=90)
+            image.convert("RGB").save(output, format="JPEG", quality=quality)
             return output.getvalue()
     except (OSError, ValueError) as error:
         logger.warning("Could not transform the webcam snapshot: %s", error)
         return data
+
+
+def _plan(data: bytes, webcam: dict, snapshot: dict) -> dict | None:
+    """What to do to the picture, or None when nothing is needed: turn (clockwise), mirror, a width to make it
+    no wider than (after turning), the JPEG quality."""
+    flip_h = str(webcam.get("flip_horizontal", "")).lower() == "true"
+    flip_v = str(webcam.get("flip_vertical", "")).lower() == "true"
+    try:
+        rotation = int(float(webcam.get("rotation") or 0)) % 360
+    except (TypeError, ValueError):
+        rotation = 0
+    max_width = int(get_float(snapshot, "max_width", 0))
+    width = 0
+    if max_width > 0:
+        try:
+            from PIL import Image
+
+            with Image.open(BytesIO(data)) as image:  # reads only the header
+                width = image.height if rotation in (90, 270) else image.width
+        except (ImportError, OSError, ValueError):
+            width = 0
+    smaller = max_width if 0 < max_width < width else 0
+    if not (flip_h or flip_v or rotation or smaller):
+        return None
+    return {"flip_h": flip_h, "flip_v": flip_v, "rotation": rotation, "width": smaller,
+            "quality": min(100, max(10, int(get_float(snapshot, "quality", 90))))}
+
+
+def _gm_command(program: str, plan: dict) -> list[str]:
+    """GraphicsMagick: the picture from stdin, a JPEG to stdout."""
+    command = [program, "convert", "-"]
+    if plan["flip_h"]:
+        command.append("-flop")
+    if plan["flip_v"]:
+        command.append("-flip")
+    if plan["rotation"]:
+        command += ["-rotate", str(plan["rotation"])]
+    if plan["width"]:
+        command += ["-resize", f"{plan['width']}x"]
+    return command + ["-quality", str(plan["quality"]), "jpg:-"]
+
+
+def _ffmpeg_command(program: str, plan: dict) -> list[str]:
+    """ffmpeg: the picture from stdin, a JPEG to stdout. Its JPEG quality runs from 2 (best) to 31."""
+    filters = []
+    if plan["flip_h"]:
+        filters.append("hflip")
+    if plan["flip_v"]:
+        filters.append("vflip")
+    turn = {90: ["transpose=clock"], 180: ["hflip", "vflip"], 270: ["transpose=cclock"]}.get(plan["rotation"])
+    if plan["rotation"] and turn is None:
+        filters.append(f"rotate={plan['rotation']}*PI/180:ow=rotw({plan['rotation']}*PI/180):oh=roth({plan['rotation']}*PI/180)")
+    filters += turn or []
+    if plan["width"]:
+        filters.append(f"scale={plan['width']}:-2:flags=lanczos")
+    filters.append("format=yuvj420p")
+    qscale = round(2 + (100 - plan["quality"]) * 29 / 90)
+    return [program, "-hide_banner", "-loglevel", "error", "-i", "pipe:0", "-vf", ",".join(filters),
+            "-frames:v", "1", "-q:v", str(qscale), "-f", "image2", "-c:v", "mjpeg", "pipe:1"]
+
+
+async def _run(command: list[str], data: bytes) -> bytes:
+    process = await asyncio.create_subprocess_exec(*command, stdin=asyncio.subprocess.PIPE,
+                                                   stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+    try:
+        output, errors = await asyncio.wait_for(process.communicate(data), RENDER_TIMEOUT)
+    except asyncio.TimeoutError:
+        process.kill()
+        await process.wait()
+        raise
+    if process.returncode != 0 or not output:
+        message = errors.decode(errors="replace").strip().splitlines()
+        raise ValueError(message[-1] if message else f"exit code {process.returncode}")
+    return output

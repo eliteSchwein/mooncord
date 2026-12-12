@@ -1,9 +1,13 @@
 import asyncio
 import atexit
+import base64
 import concurrent.futures
+from io import BytesIO
 import logging
 import platform
+import re
 import threading
+import time
 from pathlib import Path
 
 from aiohttp import ClientError
@@ -12,7 +16,7 @@ from discord import app_commands
 
 from . import __version__
 from .autocomplete import Suggestions
-from . import settings_page, web_api
+from . import graphs, settings_page, web_api
 from .cards import CardRenderer, load_theme
 from .commands import Commands
 from .components import ComponentRouter, submitted_values
@@ -92,10 +96,12 @@ class StatusBot(discord.Client):
         self.setup_user = setup_user.lower() if setup_user and "#" not in setup_user else setup_user
         self.moonraker = moonraker
         self.sections = sections
+        graphs.configure(section(sections, "general"))
         self.config_file = Path(config_dir).expanduser() / "mooncord.cfg" if config_dir is not None else None
         self._config_mtime = self._mtime()
         self._config_lock = asyncio.Lock()
         self._api: asyncio.AbstractServer | None = None
+        self._users: dict[str, dict] = {}  # users by ID as the settings page shows them: name, username, avatar
         self.database = MooncordDatabase(moonraker)
         self.permissions = Permissions(self.database, sections)
         self.locale = Locale(sections)
@@ -229,28 +235,148 @@ class StatusBot(discord.Client):
             return []
         return settings_page.macro_names(listed.get("objects") if isinstance(listed, dict) else [])
 
-    async def controllers(self) -> list[dict]:
-        """The controllers with their Discord names, as far as Discord tells them."""
-        result = []
-        for user_id in sorted(ids(self.database.data["permissions"].get("controllers"))):
-            user = self.get_user(int(user_id)) if user_id.isdigit() else None
-            if user is None and user_id.isdigit() and self.is_ready():
-                try:
-                    user = await self.fetch_user(int(user_id))
-                except discord.HTTPException:
-                    user = None
-            result.append({"id": user_id, "name": (user.global_name or user.name) if user else ""})
-        return result
+    def _user_entry(self, user: discord.abc.User) -> dict:
+        entry = {"id": str(user.id), "name": user.global_name or user.name, "username": user.name,
+                 "avatar": str(user.display_avatar.with_size(64).url), "bot": user.bot,
+                 "servers": [guild.name for guild in self.guilds if guild.get_member(user.id)]}
+        self._users[entry["id"]] = entry
+        return entry
 
-    async def set_controllers(self, edit) -> list[dict]:
+    async def _user(self, user_id: str) -> dict | None:
+        """A user by ID as the settings page shows them, asked from Discord once; None when there is none."""
+        if user_id in self._users:
+            return self._users[user_id]
+        user = self.get_user(int(user_id)) if user_id.isdigit() else None
+        if user is None and user_id.isdigit() and self.is_ready():
+            try:
+                user = await self.fetch_user(int(user_id))
+            except discord.NotFound:
+                return None
+            except discord.HTTPException:
+                return {"id": user_id, "name": ""}  # Discord did not answer: ask again next time
+        return self._user_entry(user) if user else {"id": user_id, "name": ""}
+
+    async def _people(self, value: object) -> list[dict]:
+        return [await self._user(user_id) or {"id": user_id, "name": "", "missing": True} for user_id in sorted(ids(value))]
+
+    async def search_users(self, query: str) -> dict:
+        """Suggestions for the settings page: the user with this ID (any Discord user), or members of Mooncord's
+        servers by name. Discord lets bots search names only among the members of their servers, and only from
+        the start of a username or nickname; parts of names are matched among the members Mooncord has seen."""
+        query = query.strip().lstrip("@")
+        if not self.is_ready():
+            return {"results": [], "error": "Mooncord is still connecting to Discord: try again in a moment."}
+        if re.fullmatch(r"\d{15,21}", query):
+            user = await self._user(query)
+            if user is None:
+                return {"results": [], "error": "There is no Discord user with this ID."}
+            if not user.get("name"):
+                return {"results": [], "error": "Discord did not answer: try again in a moment."}
+            return {"results": [user]}
+        if len(query) < 2:
+            return {"results": []}
+        found: dict[int, discord.abc.User] = {}
+        failed = []
+
+        async def search(guild: discord.Guild) -> None:
+            try:
+                for member in await guild.query_members(query, limit=10):
+                    found.setdefault(member.id, member)
+            except (discord.ClientException, asyncio.TimeoutError, discord.HTTPException, RuntimeError) as error:
+                failed.append(guild.name)
+                logger.warning("Could not search the members of %s for %r: %r", guild.name, query, error)
+
+        await asyncio.gather(*(search(guild) for guild in self.guilds[:20]))
+        lower = query.lower()
+        for guild in self.guilds:
+            for member in guild.members:  # the members Mooncord has seen: parts of names match too
+                names = (member.name, member.global_name or "", member.nick or "")
+                if any(lower in name.lower() for name in names):
+                    found.setdefault(member.id, member)
+        people = [user for user in found.values() if not user.bot]
+        if not people and failed and len(failed) == len(self.guilds[:20]):
+            return {"results": [], "error": "Discord did not answer the search: try again in a moment."}
+
+        def rank(user: discord.abc.User) -> tuple:
+            names = [user.name.lower(), (user.global_name or "").lower(), (getattr(user, "nick", None) or "").lower()]
+            return (lower not in names, not any(name.startswith(lower) for name in names), (user.global_name or user.name).lower())
+
+        return {"results": [self._user_entry(user) for user in sorted(people, key=rank)[:10]]}
+
+    async def community(self, left: str = "") -> dict:
+        """The Servers & users page: the servers with their channels and roles, and who may do what."""
+        data = self.database.data
+        permissions = data["permissions"]
+        stored = data.get("guilds") if isinstance(data.get("guilds"), dict) else {}
+        guilds = []
+        for guild in sorted(self.guilds, key=lambda item: item.name.lower()):
+            if str(guild.id) == left:
+                continue  # Discord tells us a moment later
+            me = guild.me
+            settings = stored.get(str(guild.id)) if isinstance(stored.get(str(guild.id)), dict) else {}
+            guilds.append({
+                "id": str(guild.id), "name": guild.name, "icon": str(guild.icon.url) if guild.icon else "",
+                "members": guild.member_count or 0,
+                # In Discord's order: channels without a category first, then category by category
+                "channels": [{"id": str(channel.id), "name": channel.name, "category": category.name if category else ""}
+                             for category, channels in guild.by_category() for channel in channels
+                             if isinstance(channel, discord.TextChannel)
+                             and (me is None or channel.permissions_for(me).send_messages)],
+                "roles": [{"id": str(role.id), "name": role.name,
+                           "colour": str(role.colour) if role.colour.value else ""}
+                          for role in reversed(guild.roles) if not role.is_default() and not role.managed],
+                "broadcast": sorted(ids(settings.get("broadcast_channels"))),
+            })
+        roles = {role["id"]: role["name"] for guild in guilds for role in guild["roles"]}
+        return {
+            "online": True, "invite_url": self.invite_url if self.application_id else "", "guilds": guilds,
+            "controllers": await self._people(permissions.get("controllers")),
+            "admin_users": await self._people(permissions["admins"].get("users")),
+            "admin_roles": [{"id": role, "name": roles.get(role, "")} for role in sorted(ids(permissions["admins"].get("roles")))],
+            "notify": await self._people(data.get("notify")),
+        }
+
+    async def change_community(self, edit) -> dict:
         def change(data: dict) -> str:
-            data["permissions"]["controllers"] = edit(list(data["permissions"].get("controllers") or []))
+            edit(data)
             return ""
 
         await self.database.change(change)
-        notice(logger, "Controllers changed on the settings page: %s",
-               ", ".join(self.database.data["permissions"]["controllers"]) or "none")
-        return await self.controllers()
+        notice(logger, "Servers & users changed on the settings page")
+        return await self.community()
+
+    async def snapshot(self, name: str = "") -> dict:
+        """A picture from a webcam as Mooncord takes it (with the commands before and after), for the settings
+        page: small enough for the page, with what it was."""
+        webcams = self.status_service.webcams
+        if not webcams.entries:
+            await webcams.refresh()
+        answer = {"webcams": list(webcams.entries), "active": webcams.active}
+        name = name if name in webcams.entries else webcams.active
+        started = time.monotonic()
+        data = await webcams.capture(name)
+        if data is None:
+            return {**answer, "webcam": name, "error": webcams.last_error or "No picture."}
+        try:
+            preview = await asyncio.to_thread(snapshot_preview, data)
+        except (OSError, ValueError) as error:
+            return {**answer, "webcam": name, "error": f"The webcam sent something that is not a picture: {error}"}
+        return {**answer, **preview, "webcam": name, "bytes": len(data), "renderer": webcams.last_renderer,
+                "seconds": round(time.monotonic() - started, 1)}
+
+    async def leave_guild(self, guild_id: str) -> dict:
+        guild = self.get_guild(int(guild_id))
+        if guild is None:
+            raise settings_page.SettingsError("guilds", "Mooncord is not on that server")
+        notice(logger, "Leaving %s (%s), as asked on the settings page", guild.name, guild.id)
+        await guild.leave()
+
+        def forget(data: dict) -> str:
+            data["guilds"].pop(guild_id, None)
+            return ""
+
+        await self.database.change(forget)
+        return await self.community(left=guild_id)
 
     def _mtime(self) -> float | None:
         try:
@@ -303,6 +429,7 @@ class StatusBot(discord.Client):
         service.config = section(sections, "status")
         service.heaters.config = section(sections, "notifications")
         service.webcams.snapshot = section(sections, "snapshot")
+        graphs.configure(section(sections, "general"))
         self.connection.retry_interval = max(
             1.0, get_float(section(sections, "connection"), "moonraker_retry_interval", 2) * 5)
 
@@ -494,3 +621,16 @@ def run_bot(
         discord_thread.stop()
         stop_media_thread()
         logger.info("MoonCord stopped")
+
+
+def snapshot_preview(data: bytes, width: int = 960) -> dict:
+    """A webcam picture made small for the settings page: a JPEG data URL with the picture's own size."""
+    from PIL import Image
+
+    with Image.open(BytesIO(data)) as image:
+        size = image.size
+        image = image.convert("RGB")
+        image.thumbnail((width, width))
+        output = BytesIO()
+        image.save(output, format="JPEG", quality=80)
+    return {"image": "data:image/jpeg;base64," + base64.b64encode(output.getvalue()).decode(), "width": size[0], "height": size[1]}

@@ -1,6 +1,6 @@
 import { Controller } from "@hotwired/stimulus"
 import { h, icon } from "../lib/dom.js"
-import { USER_ID_HELP, controllersRequest } from "./access_controller.js"
+import { USER_ID_HELP, communityRequest, person, userPicker } from "../lib/community.js"
 import { iconPreview } from "../lib/icon_preview.js"
 
 // The setup wizard: bot token → printer → language → start and invite → you as controller → done.
@@ -9,7 +9,7 @@ const STEPS = ["Bot", "Printer", "Look", "Invite", "You", "Done"]
 const PORTAL = "https://discord.com/developers/applications"
 
 export default class extends Controller {
-  static values = { settingsUrl: String, infoUrl: String, controllersUrl: String, restartUrl: String }
+  static values = { settingsUrl: String, infoUrl: String, restartUrl: String }
 
   // From the settings controller once the page is loaded: a Mooncord without a token is not set up yet.
   check({ detail }) {
@@ -216,20 +216,18 @@ export default class extends Controller {
   youStep() {
     const holder = h("div.setup-people")
     const render = (result) => {
-      const input = h("input.mono", { type: "text", inputmode: "numeric", placeholder: "Your Discord user ID", spellcheck: "false" })
       holder.replaceChildren(
-        result.controllers?.length ? h("div.people", {}, result.controllers.map((user) => h("div.person", {},
-          h("span.person__avatar", {}, (user.name || "#").slice(0, 1).toUpperCase()),
-          h("span.person__text", {}, h("strong", {}, user.name || "Unknown user"), h("span.mono", {}, user.id)))))
-          : null,
-        h("div.macro-add", {}, h("div.input", {}, input), h("button.button.button--tonal", { type: "button", onclick: async () => {
-          const answer = await controllersRequest(this.controllersUrlValue, { add: input.value.trim() }).catch((error) => ({ error: error.message }))
+        result.controllers?.length ? h("div.people", {}, result.controllers.map((user) => person(user))) : null,
+        userPicker({ placeholder: "Your Discord name or user ID", has: (id) => result.controllers?.some((user) => user.id === id),
+          onAdd: async (id) => {
+          const answer = await communityRequest({ list: "controllers", add: id }).catch((error) => ({ error: error.message }))
           if (answer.error) return this.fail(answer.error)
+          this.changed = true
           render(answer)
-        } }, icon("plus"), "Add")),
+        } }),
         h("p.field__help", {}, USER_ID_HELP))
     }
-    controllersRequest(this.controllersUrlValue).then(render, (error) => this.fail(error.message))
+    communityRequest().then(render, (error) => this.fail(error.message))
     return [h("p.wizard__intro", {}, "Controllers may do everything with Mooncord, on every server. Add yourself."), holder]
   }
 

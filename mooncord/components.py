@@ -14,6 +14,7 @@ travels in the custom ID of the page buttons.
 """
 
 import asyncio
+import contextlib
 from dataclasses import dataclass, field
 from io import BytesIO
 import json
@@ -47,6 +48,7 @@ MODAL_PREFIX = "mooncord:modal:"
 MODAL_INPUTS = 5
 FOREVER = 24 * 3600
 DEFAULT_TIMEOUT = 10
+ACK_LIMIT = 2.5  # Discord wants an answer to a button within 3 s, else "This interaction failed"
 AFC_SETTLE = 0.5
 
 
@@ -133,6 +135,8 @@ class Action:
     title: str
     edited: bool = False
     values: dict = field(default_factory=dict)
+    # The answer Discord waits for: held back while the macros run, so the button keeps spinning (ACK_LIMIT).
+    ack: asyncio.Future | None = None
 
 
 class ComponentRouter:
@@ -251,12 +255,41 @@ class ComponentRouter:
         if config.get("modal"):
             await self.send_modal(interaction, config["modal"])
             return
-        await interaction.response.defer()
+        # The button spins until Discord gets its answer: with macros, that answer waits until they are done
+        # (the light is on before the card is redrawn), but no longer than Discord allows (ACK_LIMIT).
+        action.ack = asyncio.ensure_future(self._acknowledge_later(interaction))
+        if config.get("wait_message") or not get_list(config, "macros"):
+            await self._acknowledge(action)
         handled = False
-        for handler in self.pipeline:
-            handled = bool(await handler(action)) or handled
-        if not handled:
-            await interaction.followup.send(self.answer("messages.errors.not_ready", interaction.user), ephemeral=True)
+        try:
+            for handler in self.pipeline:
+                if handler not in (self._wait_message, self._macros):  # bound methods: compared, not identical
+                    await self._acknowledge(action)
+                handled = bool(await handler(action)) or handled
+            if not handled:
+                await interaction.followup.send(self.answer("messages.errors.not_ready", interaction.user), ephemeral=True)
+        finally:
+            await self._acknowledge(action)
+
+    @staticmethod
+    async def _acknowledge_later(interaction: discord.Interaction) -> None:
+        await asyncio.sleep(ACK_LIMIT)
+        if not interaction.response.is_done():
+            await interaction.response.defer()
+
+    @staticmethod
+    async def _acknowledge(action: Action) -> None:
+        """Answer Discord now (once): the button stops spinning."""
+        task, action.ack = action.ack, None
+        if task is None:
+            return
+        if not task.done():
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+        if not action.interaction.response.is_done():
+            with contextlib.suppress(discord.InteractionResponded):
+                await action.interaction.response.defer()
 
     def _button_text(self, action: Action, template: object) -> str:
         return self.text(
@@ -275,6 +308,9 @@ class ComponentRouter:
         if not macros:
             return False
         result = await self.run_gcode(macros, action.interaction.channel)
+        # The card then shows what the macros did (the light on in the snapshot); the button spins meanwhile.
+        await result.finish()
+        await self._acknowledge(action)
         if not get_bool(action.config, "macro_message"):
             return True
         user, label = action.interaction.user, self.status.renderer.label(action.name)
@@ -284,6 +320,7 @@ class ComponentRouter:
             text = self.answer("messages.errors.macros_failed", user, button_label=label)
         else:
             text = self.answer("messages.answers.macros_executed", user, button_label=label)
+        await self._acknowledge(action)
         await action.interaction.followup.send(content=text)
         return True
 
