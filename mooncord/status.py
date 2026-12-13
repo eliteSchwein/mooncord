@@ -13,7 +13,7 @@ import re
 
 import discord
 
-from . import __version__, graphs
+from . import __version__, graphs, memory
 from .caches import DataCache, temperature_colors, temperature_sensors
 from .cards import Card, CardRenderer, image_name
 from .config import get_bool, get_float, get_list, section
@@ -174,6 +174,12 @@ class StatusService:
 
     async def image(self, kind: str, context: dict, options: dict) -> tuple[str, bytes] | None:
         """The card image: a webcam snapshot or one of the graphs."""
+        try:
+            return await self._image(kind, context, options)
+        finally:
+            memory.release()  # the full-size picture and the drawing are freed now
+
+    async def _image(self, kind: str, context: dict, options: dict) -> tuple[str, bytes] | None:
         if kind == "webcam":
             snapshot = await self.webcams.capture()
             return (image_name("snapshot", snapshot), snapshot) if snapshot else self.job.asset("snapshot-error.png")

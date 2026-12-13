@@ -3,6 +3,7 @@ from io import BytesIO
 from types import SimpleNamespace
 
 import discord
+import pytest
 from PIL import Image
 from discord.components import _component_factory
 
@@ -13,6 +14,12 @@ from mooncord.pages import Pages
 from test_status import FakeConnection, make_service, texts
 
 GCODES = [{"path": f"part{index:02}.gcode", "modified": 100 - index} for index in range(12)]
+EXTRA_FILES: dict[str, list] = {}  # other file lists a test gives Moonraker, by root
+
+
+@pytest.fixture(autouse=True)
+def no_extra_files():
+    EXTRA_FILES.clear()
 JOBS = [
     {"job_id": "000003", "filename": "part00.gcode", "status": "completed", "start_time": 3, "print_duration": 60},
     {"job_id": "000002", "filename": "part00.gcode", "status": "completed", "start_time": 2, "print_duration": 60},
@@ -46,6 +53,8 @@ class Connection(FakeConnection):
     async def call(self, method, params=None, timeout=10):
         self.calls.append((method, params))
         if method == "server.files.list":
+            if params["root"] in EXTRA_FILES:
+                return [dict(entry) for entry in EXTRA_FILES[params["root"]]]
             return {"gcodes": GCODES, "config": [{"path": "printer.cfg", "modified": 1}]}.get(params["root"], [])
         if method == "server.files.metadata":
             return {"estimated_time": 3725, "slicer": "PrusaSlicer", "filename": params["filename"]}
@@ -212,7 +221,7 @@ def test_gcode_pages_are_sections_with_thumbnails_and_page_state(sections):
 def test_log_pages_show_size_and_age_with_download_buttons(sections):
     async def scenario():
         router, service, _ = make(sections)
-        service.cache.files["log_files"] = [
+        EXTRA_FILES["logs"] = [
             {"path": f"log{index}.log", "size": 1536 * (index + 1), "modified": 1_700_000_000 - index}
             for index in range(7)
         ]
@@ -542,7 +551,7 @@ def test_gcode_list_browses_folders(sections):
         router, service, _ = make(sections)
         await service.cache.refresh()
         long = "a_very_long_folder_name_for_the_custom_id/and_deeper_still"
-        service.cache.files["gcode_files"] = [
+        EXTRA_FILES["gcodes"] = [
             {"path": "top.gcode", "modified": 9}, {"path": "parts/clip.gcode", "modified": 8},
             {"path": "parts/small/pin.gcode", "modified": 7}, {"path": f"{long}/deep.gcode", "modified": 6},
             {"path": "Archive/old.gcode", "modified": 5},
@@ -553,7 +562,9 @@ def test_gcode_list_browses_folders(sections):
         assert text.index("📁 **a\\_very") < text.index("📁 **Archive**") < text.index("📁 **parts**") < text.index("**top.gcode**")
         assert "📁 **parts**\n-# 2 files" in text
         ids = list(custom_ids(root.view.to_components()))
-        assert router.pages.folders("gcode_files")[1] == "a_very_long_folder_name_for_the_custom_id"
+        async with router.pages.loaded("gcode_files"):  # the list is read for an action, not kept
+            assert router.pages.folders("gcode_files")[1] == "a_very_long_folder_name_for_the_custom_id"
+        assert router.pages.folders("gcode_files") == [] and not router.pages._lists  # and let go afterwards
         assert "mooncord:button:printlist_folder_up|gcode_files:1" not in ids  # nothing above the root
         assert "mooncord:button:printlist_open_folder|gcode_files/#1:0" in ids  # too long for the custom ID
         assert all(len(value) <= 100 for value in ids)
@@ -665,3 +676,18 @@ def test_a_macro_failing_late_counts_as_failed():
         console.ERROR_WINDOW = original
     assert before == (VALID, ["LIGHT_ON", "BROKEN"], 2)  # still running: accepted for now
     assert after == (FAILED, ["LIGHT_ON"], ["BROKEN"], True)
+
+
+def test_file_lists_are_read_when_shown_not_kept(sections):
+    async def scenario():
+        router, service, connection = make(sections)
+        await service.cache.refresh()
+        await service.cache.handle("notify_filelist_changed", [{"item": {"root": "gcodes", "path": "new.gcode"}}])
+        reads = [call for call in connection.calls if call[0] == "server.files.list"]
+        assert reads == []  # nothing loaded in advance, nothing kept up to date
+        EXTRA_FILES["gcodes"] = [{"path": "fresh.gcode", "modified": 1}]
+        card = await router.pages.page("gcode_files")
+        assert "fresh.gcode" in all_texts(card.view)  # as Moonraker has it now, without a notification
+        assert not router.pages._lists and "gcode_files" not in service.cache.values()
+
+    asyncio.run(scenario())

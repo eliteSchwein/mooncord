@@ -5,6 +5,7 @@ commands whenever they changed; autocomplete stays current without that and
 also covers G-code files, which have too many entries for static choices.
 """
 
+import asyncio
 import logging
 import time
 from collections.abc import Awaitable, Callable
@@ -51,7 +52,11 @@ class Suggestions:
         except MoonrakerError as error:
             logger.debug("Autocomplete could not read %s: %s", method, error)
             return cached[1] if cached else None
-        self._cache[key] = (time.monotonic() + CACHE_SECONDS, result)
+        entry = (time.monotonic() + CACHE_SECONDS, result)
+        self._cache[key] = entry
+        # Let it go when it expires, instead of keeping the last list until the next autocomplete.
+        asyncio.get_running_loop().call_later(
+            CACHE_SECONDS, lambda: self._cache.pop(key) if self._cache.get(key) is entry else None)
         return result
 
     async def gcode_files(self, interaction: discord.Interaction, current: str) -> Choices:

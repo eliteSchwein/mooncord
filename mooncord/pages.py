@@ -8,11 +8,13 @@ embed sets `entry_thumbnails: true`.
 """
 
 import asyncio
+import contextlib
 from math import ceil
 from pathlib import PurePosixPath
 
 import discord
 
+from .caches import LIST_ROOTS
 from .cards import Card, Entry, file_size
 from .config import get_bool, get_list, section
 from .locale import format_time, icon, lookup, render
@@ -83,6 +85,31 @@ class Pages:
         self.status = status
         self.sections = status.sections
         self.cache = status.cache
+        # File lists (G-codes, timelapses, configs, logs) while a card of theirs is made, then let go: read fresh
+        # from Moonraker each time. Counted, so actions at the same time share one read.
+        self._lists: dict[str, list] = {}
+        self._users: dict[str, int] = {}
+
+    def _key(self, list_id: str) -> str:
+        return section(self.sections, f"embed {list_id}").get("page_cache_key") or list_id
+
+    @contextlib.asynccontextmanager
+    async def loaded(self, page_id: str):
+        """Read the file list behind `page_id` for what happens inside (pages, folders, entry buttons)."""
+        key = self._key(split_list(page_id)[0])
+        if key not in LIST_ROOTS:
+            yield
+            return
+        if not self._users.get(key):
+            self._lists[key] = await self.cache.file_list(LIST_ROOTS[key])
+        self._users[key] = self._users.get(key, 0) + 1
+        try:
+            yield
+        finally:
+            self._users[key] -= 1
+            if not self._users[key]:
+                del self._users[key]
+                self._lists.pop(key, None)
 
     def per_page(self, page_id: str) -> int:
         """`page_entries` of the embed, else of `[message]`."""
@@ -104,8 +131,8 @@ class Pages:
 
     def entries(self, list_id: str) -> list:
         """Every entry of a list, folders or not."""
-        config = section(self.sections, f"embed {list_id}")
-        value = lookup(self.cache.values(), config.get("page_cache_key") or list_id)
+        key = self._key(list_id)
+        value = self._lists.get(key) if key in LIST_ROOTS else lookup(self.cache.values(), key)
         return value if isinstance(value, list) else []
 
     def folders(self, list_id: str) -> list[str]:
@@ -144,6 +171,10 @@ class Pages:
         """The page after (`up`) or before `current`; `current=2, up=False` is the first page.
 
         `page_id` is a list, or with `folders: true` a folder of one: `gcode_files/<folder>`."""
+        async with self.loaded(page_id):
+            return await self._page(page_id, current, up)
+
+    async def _page(self, page_id: str, current: int, up: bool) -> Card | None:
         list_id, token = split_list(page_id)
         folder = self.folder_path(list_id, token)
         config = section(self.sections, f"embed {list_id}")
@@ -243,12 +274,13 @@ class Pages:
         return Entry(f"**{discord.utils.escape_markdown(filename)}**\n-# {' · '.join(parts)}",
                      (f"entry{index}{PurePosixPath(thumbnail[0]).suffix}", thumbnail[1]))
 
-    def resolve(self, value: str) -> str:
+    async def resolve(self, value: str) -> str:
         """Turn an `@<list>:<index>` entry button value back into the entry's path."""
         parsed = parse_page_state(value[1:]) if value.startswith("@") else None
         if parsed is None:
             return value
-        data = self.data(parsed[0])
+        async with self.loaded(parsed[0]):
+            data = self.data(parsed[0])
         item = data[parsed[1]] if parsed[1] < len(data) else {}
         return str(item.get("path") or item.get("job_id") or "") if isinstance(item, dict) else ""
 

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Coroutine
+from concurrent.futures import ThreadPoolExecutor
 import logging
 import threading
 from typing import Any, TypeVar
@@ -17,6 +18,9 @@ from typing import Any, TypeVar
 logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
+# Threads for to_thread work (pictures, files) per loop. Python's default is the CPU count + 4 per loop; each
+# thread can hold a picture and its own glibc memory pool, so a few are plenty for a bot.
+WORKERS = 2
 
 
 class LoopThread:
@@ -36,6 +40,7 @@ class LoopThread:
 
     def _run(self) -> None:
         self.loop = asyncio.new_event_loop()
+        self.loop.set_default_executor(ThreadPoolExecutor(WORKERS, thread_name_prefix=f"{self.name}-work"))
         asyncio.set_event_loop(self.loop)
         self.loop.call_soon(self._ready.set)
         logger.debug("Thread %s started", self.name)

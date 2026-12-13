@@ -91,7 +91,9 @@ class StatusBot(discord.Client):
         intents = discord.Intents(
             guilds=True, guild_messages=True, dm_messages=True, guild_reactions=True, dm_reactions=True,
         )
-        super().__init__(intents=intents, allowed_mentions=discord.AllowedMentions.none())
+        # max_messages=None: no cache of the last 1000 messages seen in every channel (several MB on busy servers);
+        # Mooncord reads reactions from the raw events and never looks messages up in it.
+        super().__init__(intents=intents, allowed_mentions=discord.AllowedMentions.none(), max_messages=None)
         self._token = token
         self.setup_user = setup_user.lower() if setup_user and "#" not in setup_user else setup_user
         self.moonraker = moonraker

@@ -188,7 +188,7 @@ class ComponentRouter:
             return True
         if kind == "select_menu":
             if state and not interaction.data.get("values"):
-                interaction.data["values"] = [self.pages.resolve(state)]  # an entry button
+                interaction.data["values"] = [await self.pages.resolve(state)]  # an entry button
             await self._guard(interaction, self._select(interaction, name, state))
         else:
             await self._guard(interaction, self._button(interaction, name, state))
@@ -473,9 +473,10 @@ class ComponentRouter:
         if parsed is None:
             return False
         page_id, current = parsed
-        if "folder_up" in action.functions:  # the first page of the folder above
-            page_id, current = self.pages.parent_id(page_id), 0
-        card = await self.pages.page(page_id, current, up=bool({"page_up", "folder_up"} & set(action.functions)))
+        async with self.pages.loaded(page_id):  # one read of the list for the folder above and its page
+            if "folder_up" in action.functions:  # the first page of the folder above
+                page_id, current = self.pages.parent_id(page_id), 0
+            card = await self.pages.page(page_id, current, up=bool({"page_up", "folder_up"} & set(action.functions)))
         if card is None:
             await action.interaction.followup.send(self.answer("messages.errors.no_entries", action.interaction.user))
             return True

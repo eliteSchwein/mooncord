@@ -21,6 +21,8 @@ FILE_ROOTS = {
     "logs": "log_files",
     "timelapse": "timelapse_files",
 }
+# The lists' names in the embeds (gcode_files, …) and their roots: not kept, read when a list is shown.
+LIST_ROOTS = {name: root for root, name in FILE_ROOTS.items()}
 HISTORY_CHUNK = 50
 TEMP_COLORS = 9
 
@@ -29,7 +31,6 @@ class DataCache:
     def __init__(self, connection: MoonrakerConnection, sections: dict) -> None:
         self.connection = connection
         self.sections = sections
-        self.files: dict[str, list[dict]] = {key: [] for key in FILE_ROOTS.values()}
         self.history: dict | None = None
         self._job_stats: dict[str, int] = {}
         self._file_jobs: dict[str, dict] = {}
@@ -42,7 +43,6 @@ class DataCache:
     def values(self) -> dict:
         """Template values, named like the TypeScript cache keys."""
         return {
-            **self.files,
             "history": self.history or {},
             "power_devices": self.power_devices,
             "timelapse_settings": self.timelapse_settings,
@@ -51,11 +51,7 @@ class DataCache:
 
     async def refresh(self) -> None:
         await self.load_history()
-        await asyncio.gather(
-            *(self.refresh_files(root) for root in FILE_ROOTS),
-            self.refresh_power_devices(),
-            self.refresh_timelapse_settings(),
-        )
+        await asyncio.gather(self.refresh_power_devices(), self.refresh_timelapse_settings())
 
     async def ensure(self, keys: list[str]) -> None:
         """Load the caches an embed lists under `fetch`."""
@@ -64,13 +60,8 @@ class DataCache:
 
     async def handle(self, method: str, params: list) -> None:
         param = params[0] if params else None
-        if method == "notify_filelist_changed":
-            item = param.get("item", {}) if isinstance(param, dict) else {}
-            root = item.get("root") if isinstance(item, dict) else None
-            await asyncio.gather(*(self.refresh_files(name) for name in FILE_ROOTS if root in (None, name)))
-        elif method == "notify_history_changed":
+        if method == "notify_history_changed":
             await self.load_history()
-            await self.refresh_files("gcodes")
         elif method == "notify_power_changed" and isinstance(param, dict):
             self.update_power_device(param)
         elif method == "notify_proc_stat_update" and isinstance(param, dict):
@@ -85,10 +76,12 @@ class DataCache:
 
     # -- files -------------------------------------------------------------
 
-    async def refresh_files(self, root: str) -> None:
+    async def file_list(self, root: str) -> list[dict]:
+        """The files of a root as Moonraker has them now, newest first: read for each list shown, not kept
+        (a printer with thousands of G-codes would hold them all the time)."""
         result = await self._call("server.files.list", {"root": root})
         if not isinstance(result, list):
-            return
+            return []
         files = [entry for entry in result if isinstance(entry, dict) and isinstance(entry.get("path"), str)]
         files.sort(key=lambda entry: entry.get("modified") or 0, reverse=True)
         if root == "timelapse":
@@ -96,7 +89,7 @@ class DataCache:
         if root == "gcodes":
             for entry in files:
                 entry["label"] = self.file_label(entry["path"])
-        self.files[FILE_ROOTS[root]] = files
+        return files
 
     def file_label(self, path: str) -> str:
         """The file name followed by the count and icon of its latest job status."""
