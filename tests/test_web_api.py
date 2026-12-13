@@ -3,7 +3,7 @@
 import asyncio
 from pathlib import Path
 
-from mooncord import web_api
+from mooncord import graphs, web_api
 from mooncord.config import MooncordConfig
 from mooncord.discord_bot import StatusBot
 from mooncord.moonraker import MoonrakerClient
@@ -106,11 +106,14 @@ def test_the_bot_reloads_its_settings_in_place(tmp_path):
         sections, locale = bot.sections, bot.locale
         config_file.write_text(CONFIG.replace("bot_token: token", "bot_token: other")
                                .replace("update_interval: 10", "update_interval: 5")
-                               + "\n[language]\nmessages: de\n\n[message]\nasset: material\n")
+                               + "\n[language]\nmessages: de\n\n[message]\nasset: material\n"
+                               + "\n[snapshot]\nbackend: none\n\n[general]\ngraph_quality: smooth\n")
+        renderer = bot.status_service.webcams.renderer
         applied = await bot.reload_config()
         state = (bot.sections is sections, bot.locale is locale, bot.status_service.config.get("update_interval"),
                  bot.locale.text("buttons.afc_map_done.label"), bot.status_service.job.icon_set,
-                 bot.permissions.sections is sections)
+                 bot.permissions.sections is sections, renderer, bot.status_service.webcams.renderer,
+                 graphs.quality)
         config_file.write_text("[connection]\nmoonraker_url: not a url\n")
         try:
             await bot.reload_config()
@@ -123,7 +126,8 @@ def test_the_bot_reloads_its_settings_in_place(tmp_path):
 
     applied, state, broken, kept = asyncio.run(run())
     assert applied == {"live": True, "restart": ["Bot token"]}
-    assert state == (True, True, "5", "Fertig", "material", True)
+    assert state == (True, True, "5", "Fertig", "material", True, "pillow", "none", "smooth")
+    graphs.configure({})
     assert "moonraker_url" in broken
     assert kept == "5"  # a file Mooncord cannot use leaves the old settings in place
 

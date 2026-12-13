@@ -62,24 +62,25 @@ def test_the_webcam_picture_is_made_smaller_only_when_asked_and_needed():
     assert size(_transform(picture, {"flip_horizontal": "true"}, {})) == (1920, 1080)
 
 
-def test_the_none_renderer_posts_the_picture_as_the_webcam_sends_it():
+def test_the_none_renderer_gives_an_empty_pixel_without_asking_the_webcam():
     import asyncio
     from unittest.mock import AsyncMock, patch
-    from mooncord.webcam import Webcams
+    from mooncord.webcam import EMPTY_PIXEL, Webcams
 
     picture = jpeg(1920, 1080)
-    webcams = Webcams(None, {"snapshot": {"backend": "none", "max_width": "640"}})
+    webcams = Webcams(None, {"snapshot": {"backend": "none", "enable_before_snapshot_commands": "true",
+                                          "before_snapshot_commands": ["gcode: LIGHT_ON"]}})
     webcams.entries = {"cam": {"name": "cam", "snapshot_url": "http://cam/snapshot", "rotation": 90}}
     webcams.active = "cam"
-    assert webcams.renderer == "none" and webcams.enabled
-    with patch.object(Webcams, "_fetch", AsyncMock(return_value=picture)), \
-            patch.object(Webcams, "_run_tasks", AsyncMock()):
-        assert asyncio.run(webcams.capture()) is picture  # not turned, not made smaller
-        webcams.snapshot["backend"] = "pillow"
-        assert size(asyncio.run(webcams.capture())) == (640, 1138)  # Pillow: turned, then made smaller
+    fetch, tasks = AsyncMock(return_value=picture), AsyncMock()
+    with patch.object(Webcams, "_fetch", fetch), patch.object(Webcams, "_run_tasks", tasks):
+        assert asyncio.run(webcams.capture()) == EMPTY_PIXEL
+        assert not fetch.called and not tasks.called  # the webcam is not asked, the light stays off
+        with Image.open(BytesIO(EMPTY_PIXEL)) as pixel:
+            assert pixel.size == (1, 1) and pixel.getpixel((0, 0))[3] == 0
+        webcams.snapshot["backend"] = "pillow"  # chosen on the page: the next picture uses it
+        assert size(asyncio.run(webcams.capture())) == (1080, 1920)
     assert Webcams(None, {"snapshot": {"backend": "sharp"}}).renderer == "pillow"
-    assert not Webcams(None, {"snapshot": {"enabled": "false"}}).enabled
-
 
 def corners(width: int = 1280, height: int = 720) -> bytes:
     """A picture with a different colour in each quarter, so turning and mirroring show."""

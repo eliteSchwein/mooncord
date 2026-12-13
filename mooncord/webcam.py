@@ -7,6 +7,7 @@ import shutil
 
 from aiohttp import ClientError, ClientSession, ClientTimeout
 
+from . import tasks
 from .config import get_bool, get_float, get_list, section
 from .connection import MoonrakerConnection
 from .moonraker import MoonrakerError
@@ -15,10 +16,22 @@ logger = logging.getLogger(__name__)
 
 SNAPSHOT_LIMIT = 8_000_000
 # [snapshot] backend: what turns, mirrors and resizes the webcam's picture. graphicsmagick and ffmpeg are
-# programs on the printer (gm, ffmpeg); without them Pillow does it. none posts the picture as it comes.
+# programs on the printer (gm, ffmpeg); without them Pillow does it. none: no webcam picture, an empty pixel
+# in its place (Mooncord 1's NoneRenderBackend); the webcam is not asked and no commands run.
 RENDERERS = ("pillow", "graphicsmagick", "ffmpeg", "none")
 PROGRAMS = {"graphicsmagick": "gm", "ffmpeg": "ffmpeg"}
 RENDER_TIMEOUT = 20
+
+
+def _empty_pixel() -> bytes:
+    from PIL import Image
+
+    output = BytesIO()
+    Image.new("RGBA", (1, 1), (0, 0, 0, 0)).save(output, format="PNG")
+    return output.getvalue()
+
+
+EMPTY_PIXEL = _empty_pixel()
 
 
 class Webcams:
@@ -81,10 +94,6 @@ class Webcams:
         return True
 
     @property
-    def enabled(self) -> bool:
-        return get_bool(self.snapshot, "enabled", True)
-
-    @property
     def renderer(self) -> str:
         """The chosen renderer (RENDERERS); Mooncord 1's sharp and jimp are Pillow now."""
         value = str(self.snapshot.get("backend", "pillow")).strip().lower()
@@ -95,9 +104,9 @@ class Webcams:
         """Return the snapshot of the webcam called `name` (else the active one) as image bytes, or None when it
         is unavailable (`last_error` says why)."""
         self.last_error = ""
-        if not self.enabled:
-            self.last_error = "Webcam pictures are off."
-            return None
+        if self.renderer == "none":
+            self.last_renderer = "none: an empty pixel in place of the picture"
+            return EMPTY_PIXEL
         webcam = self.entries.get(name or self.active)
         if webcam is None:
             self.last_error = "Moonraker has no webcam: add one in Mainsail or Fluidd (Settings → Webcams)."
@@ -123,8 +132,6 @@ class Webcams:
         """The picture as the chosen renderer makes it; Pillow when that renderer cannot (`last_renderer`)."""
         renderer = self.renderer
         self.last_renderer = renderer
-        if renderer == "none":
-            return data
         plan = await asyncio.to_thread(_plan, data, webcam, self.snapshot)
         if plan is None:
             self.last_renderer = "untouched: nothing to turn, mirror or make smaller"
@@ -162,21 +169,28 @@ class Webcams:
         if not get_bool(self.snapshot, f"enable_{phase}_snapshot_commands"):
             return
         delay = get_float(self.snapshot, f"delay_{phase}_snapshot_commands", 0) / 1000
-        for task in get_list(self.snapshot, f"{phase}_snapshot_commands"):
-            kind, _, value = task.partition(":")
-            kind, value = kind.strip().lower(), value.strip().strip("'")
+        for item in get_list(self.snapshot, f"{phase}_snapshot_commands"):
             await asyncio.sleep(delay)
             try:
-                if kind == "gcode":
-                    await self.connection.call("printer.gcode.script", {"script": value}, timeout=60)
-                elif kind in {"website", "website_post"}:
-                    async with ClientSession(timeout=ClientTimeout(total=5)) as session:
-                        method = session.post if kind == "website_post" else session.get
-                        async with method(value) as response:
-                            await response.read()
+                await self._run_task(tasks.parse(item))
+            except tasks.TaskError as error:
+                logger.warning("Snapshot task skipped: %s", error)
             except (MoonrakerError, ClientError, OSError, asyncio.TimeoutError, ValueError) as error:
-                logger.warning("Snapshot task %s failed: %s", kind, error)
+                logger.warning("Snapshot task %s failed: %s", item.partition(":")[0], error)
         await asyncio.sleep(delay)
+
+    async def _run_task(self, task: dict) -> None:
+        if task["kind"] == "gcode":
+            await self.connection.call("printer.gcode.script", {"script": task["script"]}, timeout=60)
+        elif task["kind"] == "websocket":
+            await self.connection.call(task["method"], task["params"], timeout=60)
+        else:
+            async with ClientSession(timeout=ClientTimeout(total=task["timeout"])) as session:
+                async with session.request(task["method"], task["url"], headers=task["headers"],
+                                           data=task["body"].encode() if task["body"] else None) as response:
+                    await response.read()
+                    if response.status >= 400:
+                        raise ValueError(f"{task['method']} {task['url']} answered HTTP {response.status}")
 
 
 def _transform(data: bytes, webcam: dict, snapshot: dict | None = None) -> bytes:

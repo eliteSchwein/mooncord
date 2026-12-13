@@ -237,11 +237,11 @@ class Commands:
 
     @property
     def upload_limit(self) -> int:
-        raw_limit = self.permissions.sections.get("connection", {}).get("discord_upload_limit", "10")
+        raw_limit = self.permissions.sections.get("connection", {}).get("discord_upload_limit", "20")
         try:
             return int(float(raw_limit) * 1_000_000)
         except (TypeError, ValueError, OverflowError):
-            return 10_000_000
+            return 20_000_000
 
     def _require_ready(self, user: discord.abc.User) -> None:
         if self.current_status != "ready":

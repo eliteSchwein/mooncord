@@ -51,6 +51,12 @@ export default class extends Controller {
         h("p.notice.notice--snapshot", { role: "alert" }, icon("alert"), h("span", {}, result.error)))
       return
     }
+    if (result.renderer?.startsWith("none")) {
+      this.resultTarget.replaceChildren(h("div.snapshot-test__bar", {}, chooser),
+        h("p.notice", { role: "status" }, "Renderer None: the cards get an empty pixel in place of the webcam picture. "
+          + "The webcam is not asked, and the commands before and after do not run."))
+      return
+    }
     const kb = result.bytes >= 1e6 ? `${(result.bytes / 1e6).toFixed(1)} MB` : `${Math.round(result.bytes / 1e3)} kB`
     this.resultTarget.replaceChildren(
       h("div.snapshot-test__bar", {}, chooser,

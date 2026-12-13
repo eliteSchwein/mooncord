@@ -2,11 +2,12 @@ import { Controller } from "@hotwired/stimulus"
 import { h, icon } from "../lib/dom.js"
 import { appliedMessage } from "../lib/applied.js"
 import { iconPreview } from "../lib/icon_preview.js"
+import { describeTask, formatTask, httpWizard, moonrakerWizard, parseTask } from "../lib/task_wizard.js"
 
 const TASK_KINDS = [
-  { value: "gcode", label: "G-code", placeholder: "SET_LED LED=chamber WHITE=1" },
-  { value: "website", label: "Open URL", placeholder: "http://192.168.1.20/relay/0?turn=on" },
-  { value: "website_post", label: "POST to URL", placeholder: "http://homeassistant.local:8123/api/webhook/light-on" },
+  { value: "gcode", label: "G-code" },
+  { value: "http", label: "HTTP request" },
+  { value: "websocket", label: "Moonraker" },
 ]
 
 // The settings form. Moonraker's component (or scripts/web_dev.py) describes it: groups of fields, their
@@ -14,7 +15,7 @@ const TASK_KINDS = [
 // selects at once, text when its field is left (so half a URL or token is never saved). Only changed
 // settings are sent; one the server refuses is marked and the others are saved without it.
 export default class extends Controller {
-  static targets = ["groups", "nav", "status", "toast", "problem", "file", "offline"]
+  static targets = ["groups", "status", "toast", "problem", "file", "offline"]
   static values = { url: String }
 
   connect() {
@@ -60,12 +61,26 @@ export default class extends Controller {
     this.saveState("idle")
     this.fileTarget.textContent = page.config_file ? `Saved in ${page.config_file}` : ""
     this.offlineTarget.hidden = page.mooncord?.online !== false
-    this.groupsTarget.replaceChildren(...page.groups.map((group) => this.group(group)))
-    for (const link of this.navTarget.querySelectorAll("[data-generated]")) link.remove()
-    this.navTarget.append(...page.groups.map((group) => h("a.nav__link", {
-      href: `#${group.id}`, "data-nav-target": "link", "data-generated": true,
-    }, icon(group.icon), group.title)))
+    this.groupsTarget.replaceChildren(...this.columns(page.groups.map((group) => this.group(group))))
     this.applyDepends()
+  }
+
+  // Two columns, split once when the page is drawn: a card then stays where it is when an accordion opens (CSS
+  // columns would rebalance and make the cards jump). The split keeps the two columns about equally tall.
+  columns(cards) {
+    const left = h("div.groups__column", {}, cards)
+    const right = h("div.groups__column")
+    this.groupsTarget.replaceChildren(left, right)
+    const heights = cards.map((card) => card.offsetHeight || card.querySelectorAll(".field, .preset").length * 60 + 120)
+    const total = heights.reduce((sum, height) => sum + height, 0)
+    let split = cards.length, sum = 0, best = Infinity
+    for (let index = 0; index <= cards.length; index++) {
+      const taller = Math.max(sum, total - sum)
+      if (taller < best) { best = taller; split = index }
+      sum += heights[index] || 0
+    }
+    right.append(...cards.slice(split))
+    return [left, right]
   }
 
   group(group) {
@@ -73,7 +88,7 @@ export default class extends Controller {
       : group.buttons ? h("div.buttons-editor", { "data-controller": "buttons", "data-buttons-url-value": "/server/mooncord/buttons",
         "data-buttons-macros-url-value": "/server/mooncord/macros", "data-buttons-buttons-value": JSON.stringify(this.page.buttons || []),
         "data-buttons-cards-value": JSON.stringify(this.page.cards || []) })
-      : group.fields.map((field) => this.field(field))
+      : this.sections(group.fields)
     const controller = group.id === "discord" ? "invite" : group.snapshot ? "snapshot" : null
     return h("section.card.group", { id: group.id, "data-controller": controller,
       "data-invite-url-value": group.id === "discord" ? "/server/mooncord/info" : null,
@@ -89,6 +104,62 @@ export default class extends Controller {
         group.snapshot ? h("div.snapshot-test", { "data-snapshot-target": "result", hidden: true }) : null))
   }
 
+  // The fields of a card: a heading with fold_section opens an accordion that holds the fields up to the next one
+  // (its other headings are dividers inside it); without, a heading is a line with a title.
+  sections(fields) {
+    const out = []
+    let body = null  // the open accordion's body, if any
+    for (const field of fields) {
+      if (field.fold_section) {
+        const fold = this.sectionFold(field)
+        out.push(fold)
+        body = fold.querySelector(".section-fold__body")
+      }
+      // An accordion named after its own heading needs no divider for it; one with its own name keeps it inside.
+      const divider = field.heading && field.fold_section !== true ? this.divider(field) : null
+      for (const part of [divider, this.field(field)]) if (part) body ? body.append(part) : out.push(part)
+    }
+    return out
+  }
+
+
+  sectionFold(field) {
+    const title = field.fold_section === true ? field.heading : field.fold_section
+    const help = field.fold_section === true ? field.heading_help : field.fold_help
+    const summary = h("span.section-fold__summary-value")
+    const element = h("details.section-fold", { dataset: { section: field.id } },
+      h("summary.section-fold__head", {},
+        h("span.section-fold__title", {}, h("h3.group__subtitle", {}, title), help ? h("p.field__help", {}, help) : null),
+        summary, icon("chevron-down", "fold__chevron")),
+      h("div.section-fold__body"))
+    element.summaryIds = field.fold_summary || []
+    element.summaryValue = summary
+    return element
+  }
+
+  // The short state in an accordion's closed head, like "Pillow" or "Before on · After off".
+  summarize() {
+    for (const fold of this.groupsTarget.querySelectorAll(".section-fold")) {
+      const words = (fold.summaryIds || []).map((id) => {
+        const input = this.groupsTarget.querySelector(`[data-input="${CSS.escape(id)}"]`)
+        if (!input) return null
+        if (input.type === "checkbox") {
+          const label = this.groupsTarget.querySelector(`[data-divides="${CSS.escape(id)}"] .group__subtitle`)?.textContent
+            || this.groupsTarget.querySelector(`[data-field="${CSS.escape(id)}"] .field__label`)?.textContent
+          return `${(label || "").replace(/ the picture$/, "")} ${input.checked ? "on" : "off"}`
+        }
+        return input.selectedOptions?.[0]?.textContent || input.value
+      }).filter(Boolean)
+      if (fold.summaryValue) fold.summaryValue.textContent = words.join(" · ")
+    }
+  }
+
+  // A part of a card with its own heading, below a line: like the commands before and after a snapshot.
+  divider(field) {
+    return h("div.group__divider", { dataset: { divides: field.id } },
+      h("h3.group__subtitle", {}, field.heading), field.heading_help ? h("p.field__help", {}, field.heading_help) : null)
+  }
+
   inviteButton() {
     return h("a.button.button--discord.group__action", { "data-invite-target": "link", href: "#", target: "_blank",
       rel: "noopener", "aria-disabled": "true", title: "Invite Mooncord to a server you manage" },
@@ -100,14 +171,30 @@ export default class extends Controller {
     const id = `field-${field.id.replace(/\W/g, "-")}`
     const control = this.control(field, value, id)
     const label = h("label.field__label", { for: id }, field.label)
-    const help = h("p.field__help", { id: `${id}-help` }, field.help)
+    const help = h("p.field__help", { id: `${id}-help` }, field.help, field.link ? [" ",
+      h("a.field__link", { href: field.link.href, target: "_blank", rel: "noopener noreferrer" }, field.link.text)] : null)
     const error = h("p.field__error", { id: `${id}-error`, role: "alert", hidden: true })
     if (field.type === "bool") {
       return h(field.wide ? "div.field.field--switch.field--wide" : "div.field.field--switch", { dataset: { field: field.id } },
         h("div.field__text", {}, label, help), control, error)
     }
+    if (field.fold) return this.fold(field, value, control, help, error)
     const wide = field.type === "list" || field.type === "tasks" || field.preview || field.wide
     return h(wide ? "div.field.field--wide" : "div.field", { dataset: { field: field.id } }, label, control, help, error)
+  }
+
+  // A list that is rarely changed, folded away: the heading says how many lines it has.
+  fold(field, value, control, help, error) {
+    const count = h("span.fold__count")
+    const recount = () => {
+      const lines = control.value.split("\n").filter((line) => line.trim()).length
+      count.textContent = lines ? `${lines} ${lines === 1 ? "pattern" : "patterns"}` : "None"
+    }
+    control.addEventListener("input", recount)
+    recount()
+    return h("details.field.field--wide.fold", { dataset: { field: field.id } },
+      h("summary.fold__summary", {}, h("span.field__label", {}, field.label), count, icon("chevron-down", "fold__chevron")),
+      h("div.fold__body", {}, control, help, error))
   }
 
   control(field, value, id) {
@@ -154,29 +241,61 @@ export default class extends Controller {
 
   tasks(field, value, common) {
     const list = h("div.tasks", { id: common.id, "data-input": field.id, "aria-describedby": common["aria-describedby"] })
-    const row = (task = "gcode:") => {
-      const [kind, ...rest] = task.split(":")
-      const known = TASK_KINDS.find((option) => option.value === kind.trim().toLowerCase()) ? kind.trim().toLowerCase() : "gcode"
-      const input = h("input.mono", { type: "text", value: rest.join(":").trim(), spellcheck: "false",
-        "aria-label": "Command", placeholder: TASK_KINDS.find((option) => option.value === known).placeholder,
-        oninput: () => this.update(), onchange: () => this.schedule() })
+    const changed = () => {
+      this.update()
+      this.schedule()
+    }
+    // Each row keeps its task in data-task, the line mooncord.cfg gets (read() collects them).
+    const row = (line = "gcode: ") => {
+      let task = parseTask(line)
+      const element = h("div.task", { dataset: { task: line } })
+      const store = (next) => {
+        task = next
+        element.dataset.task = formatTask(task)
+        draw()
+        changed()
+      }
+      const open = () => (task.kind === "http" ? httpWizard : moonrakerWizard)(task, store)
       const select = h("select", { "aria-label": "Kind", onchange: () => {
-        input.placeholder = TASK_KINDS.find((option) => option.value === select.value).placeholder
-        if (input.value) this.schedule()
-        else input.focus()
-      } }, TASK_KINDS.map((option) => h("option", { value: option.value, selected: option.value === known }, option.label)))
-      return h("div.task", {}, h("div.select.task__kind", {}, select), h("div.input.task__value", {}, input),
-        h("button.icon-button", { type: "button", title: "Remove", "aria-label": "Remove command", onclick: (event) => {
-          event.currentTarget.closest(".task").remove()
-          this.schedule()
+        const kind = select.value
+        if (kind === "gcode") store({ kind, script: task.kind === "websocket" && task.method === "printer.gcode.script" ? task.params?.script || "" : "" })
+        else if (kind === "http") (httpWizard)({ kind, method: "GET", url: "", headers: {}, body: "" }, store)
+        else moonrakerWizard({ kind, method: "", params: {} }, store)
+        select.value = task.kind  // stays until the dialog gives the new task
+      } }, TASK_KINDS.map((option) => h("option", { value: option.value, selected: option.value === task.kind }, option.label)))
+      const value = h("div.task__value")
+      const draw = () => {
+        select.value = task.kind
+        if (task.kind === "gcode") {
+          const input = h("input.mono", { type: "text", value: task.script, spellcheck: "false", "aria-label": "G-code",
+            placeholder: "SET_LED LED=chamber WHITE=1", oninput: (event) => {
+              task = { kind: "gcode", script: event.target.value.trim() }
+              element.dataset.task = formatTask(task)
+              this.update()
+            }, onchange: () => this.schedule() })
+          value.replaceChildren(h("div.input", {}, input))
+          return
+        }
+        const [main, extra] = describeTask(task)
+        value.replaceChildren(h("button.task__summary", { type: "button", onclick: open, title: "Change" },
+          h("span.task__main.mono", {}, task.broken ? `Cannot read: ${task.broken}` : main),
+          extra ? h("span.task__extra", {}, extra) : null, icon("edit", "task__edit")))
+      }
+      draw()
+      element.append(h("div.select.task__kind", {}, select), value,
+        h("button.icon-button", { type: "button", title: "Remove", "aria-label": "Remove command", onclick: () => {
+          element.remove()
+          changed()
         } }, icon("trash")))
+      return element
     }
     list.append(...(value || []).map((task) => row(task)))
     return [list, h("button.link-button.tasks__add", { type: "button", onclick: () => {
       list.append(row())
-      list.lastElementChild.querySelector("input").focus()
+      list.lastElementChild.querySelector("input")?.focus()
     } }, icon("plus"), "Add a command")]
   }
+
 
   // Fields that only count while a switch is on, or while a choice is made ("snapshot.backend=pillow"), are
   // hidden otherwise; so are the fields hanging on those.
@@ -194,7 +313,14 @@ export default class extends Controller {
       if (!field.depends) continue
       const element = this.groupsTarget.querySelector(`[data-field="${CSS.escape(field.id)}"]`)
       if (element) element.hidden = !on(field.depends)
+      const divider = this.groupsTarget.querySelector(`[data-divides="${CSS.escape(field.id)}"]`)
+      if (divider) divider.hidden = !on(field.depends)  // its heading goes with it
     }
+    for (const fold of this.groupsTarget.querySelectorAll(".section-fold")) {
+      const inside = [...fold.querySelector(".section-fold__body").children].filter((part) => part.dataset.field)
+      fold.hidden = inside.length > 0 && inside.every((part) => part.hidden)
+    }
+    this.summarize()
   }
 
   // -- presets -----------------------------------------------------------------------------------------
@@ -261,8 +387,9 @@ export default class extends Controller {
   read(input) {
     if (input.type === "checkbox") return input.checked
     if (input.classList.contains("tasks")) {
-      return [...input.querySelectorAll(".task")].map((row) => [row.querySelector("select").value, row.querySelector("input").value.trim()])
-        .filter(([, target]) => target).map(([kind, target]) => `${kind}: ${target}`)
+      // A row's line without anything to run after its kind (a new, empty G-code row) is left out.
+      return [...input.querySelectorAll(".task")].map((row) => (row.dataset.task || "").trim())
+        .filter((line) => line && line.slice(line.indexOf(":") + 1).trim())
     }
     if (input.tagName === "TEXTAREA") return input.value.split("\n").map((line) => line.trim()).filter(Boolean)
     return input.value.trim()

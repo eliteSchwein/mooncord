@@ -199,17 +199,16 @@ def test_snapshot_renderer_and_commands(config_file):
     config_file.write_text(config_file.read_text() + "\n[snapshot]\nbackend: sharp\n")
     values = state(config_file)["values"]
     assert values["snapshot.backend"] == "pillow"  # Mooncord 1's renderers are Pillow now
-    assert values["snapshot.enabled"] is True
+    assert "snapshot.enabled" not in values  # no switch for pictures on the page
     save(config_file, {
         "snapshot.backend": "none",
-        "snapshot.enabled": False,
         "snapshot.enable_before_snapshot_commands": True,
         "snapshot.before_snapshot_commands": ["gcode: SET_LED LED=chamber WHITE=1", "website: http://192.168.1.5/on", ""],
     })
     text = config_file.read_text()
-    assert "backend: none" in text and "enabled: false" in text
+    assert "backend: none" in text
     values = state(config_file)["values"]
-    assert values["snapshot.backend"] == "none" and values["snapshot.enabled"] is False
+    assert values["snapshot.backend"] == "none"
     assert values["snapshot.before_snapshot_commands"] == ["gcode: SET_LED LED=chamber WHITE=1", "website: http://192.168.1.5/on"]
     with pytest.raises(SettingsError):
         save(config_file, {"snapshot.backend": "sharp"})  # only Pillow and None can be chosen

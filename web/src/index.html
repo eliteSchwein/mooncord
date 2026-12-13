@@ -21,7 +21,7 @@
     <a class="icon-button topbar__return" href="/" aria-label="Back to the printer" title="Back to the printer">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2Z"/></svg>
     </a>
-    <a class="topbar__brand" href="#discord">
+    <a class="topbar__brand" href="#settings">
       <span class="topbar__logo"><img src="{{logo}}" alt="" width="40" height="40"></span>
       <span>
         <span class="topbar__name">Mooncord</span>
@@ -41,17 +41,30 @@
   </header>
 
   <div class="layout">
-    <nav class="nav" aria-label="Settings" data-controller="nav" data-settings-target="nav">
+    <nav class="nav" aria-label="Pages">
       <a class="nav__link nav__return" href="/" title="Back to Mainsail or Fluidd">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2Z"/></svg>
         Return
       </a>
+      <div class="search" data-controller="search" role="search">
+        <label class="search__box">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5Zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14Z"/></svg>
+          <input type="search" placeholder="Search" aria-label="Search the settings, servers and users" autocomplete="off"
+                 spellcheck="false" role="combobox" aria-expanded="false" aria-controls="search-results" aria-autocomplete="list"
+                 data-search-target="input" data-action="input->search#search keydown->search#keydown focus->search#prepare focus->search#search blur->search#blur">
+          <kbd class="search__key" aria-hidden="true">/</kbd>
+        </label>
+        <div class="search__results" id="search-results" role="listbox" aria-label="Found" data-search-target="results" hidden></div>
+      </div>
       <hr class="nav__divider">
-      <a class="nav__link nav__page" href="#servers" data-view-target="link">
+      <a class="nav__link nav__page" href="#settings" data-view-target="link" data-page="settings">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M19.14 12.94a7.07 7.07 0 0 0 0-1.88l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96a7 7 0 0 0-1.63-.94l-.36-2.54A.48.48 0 0 0 13.92 2h-3.84a.48.48 0 0 0-.48.41l-.36 2.54a7.3 7.3 0 0 0-1.63.94l-2.39-.96a.48.48 0 0 0-.59.22L2.71 8.47a.48.48 0 0 0 .12.61l2.03 1.58a7.07 7.07 0 0 0 0 1.88l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.04.7 1.63.94l.36 2.54c.05.24.25.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54a7.3 7.3 0 0 0 1.63-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32a.49.49 0 0 0-.12-.61l-2.01-1.58ZM12 15.6a3.6 3.6 0 1 1 0-7.2 3.6 3.6 0 0 1 0 7.2Z"/></svg>
+        Settings
+      </a>
+      <a class="nav__link nav__page" href="#servers" data-view-target="link" data-page="servers">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3Zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3Zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5Zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5Z"/></svg>
         Servers &amp; users
       </a>
-      <span class="nav__heading">Settings</span>
     </nav>
 
     <main class="content">

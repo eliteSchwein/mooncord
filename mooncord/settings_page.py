@@ -12,6 +12,7 @@ from pathlib import Path
 import json
 import re
 
+from . import tasks
 from .config import ASSETS_DIR, DEFAULTS_DIR, LOCALES_DIR, _connection_url, _read_sections
 
 LANGUAGES = {"en": "English", "de": "Deutsch", "nl": "Nederlands"}
@@ -38,7 +39,7 @@ HIDDEN_PRESETS = {"cooldown"}
 
 
 # What a snapshot command can be (webcam.Webcams._run_tasks): G-code, or a web address to open or post to.
-TASK_KINDS = ("gcode", "website", "website_post")
+TASK_KINDS = tasks.KINDS
 
 
 def _field(section: str, key: str, kind: str, label: str, help: str = "", **extra) -> dict:
@@ -56,39 +57,28 @@ def schema() -> list[dict]:
          "description": "The bot's token from the Discord Developer Portal, and what it may upload.",
          "fields": [
              _field("connection", "bot_token", "secret", "Bot token",
-                    "Developer Portal → your application → Bot → Reset Token."),
+                    "Your application → Bot → Reset Token.",
+                    link={"href": "https://discord.com/developers/applications", "text": "Open the Developer Portal"}),
              _field("connection", "discord_upload_limit", "number", "Upload limit",
-                    "Larger files are not sent: 10 MB without Nitro boosts on the server.", unit="MB", min=1, max=500),
+                    "Larger files are not sent: 20 MB without Nitro boosts on the server.", unit="MB", min=1, max=500),
          ]},
-        {"id": "moonraker", "title": "Moonraker", "icon": "server",
-         "description": "How Mooncord reaches the printer.",
+        {"id": "notifications", "title": "Notifications", "icon": "bell",
+         "description": "What Mooncord tells you about besides the print itself.",
          "fields": [
-             _field("connection", "moonraker_url", "url", "Moonraker URL",
-                    "Usually http://127.0.0.1 when Mooncord runs on the printer.", placeholder="http://127.0.0.1"),
-             _field("connection", "moonraker_socket_url", "url", "WebSocket URL",
-                    "Only if the WebSocket is somewhere else; empty uses the Moonraker URL.", optional=True,
-                    placeholder="ws://127.0.0.1/websocket"),
-             _field("connection", "moonraker_token", "secret", "API key",
-                    "Only needed when Moonraker asks for a login: Mainsail or Fluidd → Settings → API key."),
-             _field("connection", "moonraker_retry_interval", "number", "Reconnect every",
-                    "How long to wait before trying again when Moonraker is gone.", unit="s", min=1, max=300),
-         ]},
-        {"id": "language", "title": "Language & look", "icon": "palette",
-         "description": "How Mooncord talks and looks in Discord.",
-         "fields": [
-             _field("language", "messages", "select", "Messages", "Cards, buttons and answers.", options=languages),
-             _field("language", "commands", "select", "Commands",
-                    "The slash commands' names and descriptions. Discord takes a while to show new ones.",
-                    options=languages),
-             _field("message", "asset", "select", "Icon set", "The pictures and colours of the cards.",
-                    options=icon_sets, preview="icons"),
-             _field("general", "temp_unit", "text", "Temperature unit", "Shown after temperatures.", max_length=4),
-             _field("general", "custom_info", "text", "Info text", "The last line of /info.", max_length=200,
-                    optional=True),
-             _field("general", "graph_quality", "select", "Graphs",
-                    "Smoother edges take the printer's computer longer to draw.",
-                    options=[{"value": "fast", "label": "Fast"}, {"value": "balanced", "label": "Balanced"},
-                             {"value": "smooth", "label": "Smooth"}]),
+             _field("notifications", "moonraker_throttle", "bool", "Throttling",
+                    "Warn when the Raspberry Pi is throttled or undervolted."),
+             _field("notifications", "timelapse", "bool", "Timelapses", "Post a print's timelapse when it is rendered."),
+             _field("notifications", "temp_notifications", "bool", "Temperature reached",
+                    "Tell who set a temperature with /temp when the heater gets there."),
+             _field("notifications", "gcode_notifications", "bool", "Post them",
+                    "Off: console messages stay in Mainsail and Fluidd.", heading="Console messages",
+                    heading_help="What macros print with RESPOND or M118."),
+             _field("notifications", "gcode_blacklist", "list", "Hide these",
+                    "One pattern per line, like /^Time Left.*$/g. Matching messages are not posted.", optional=True,
+                    depends="notifications.gcode_notifications", fold=True),
+             _field("notifications", "gcode_whitelist", "list", "Only these",
+                    "One pattern per line. When set, only matching messages are posted.", optional=True,
+                    depends="notifications.gcode_notifications", fold=True),
          ]},
         {"id": "status", "title": "Print updates", "icon": "progress",
          "description": "How often Mooncord posts the progress of a print.",
@@ -100,54 +90,59 @@ def schema() -> list[dict]:
              _field("status", "min_interval", "number", "At most every",
                     "The least time between two progress posts.", unit="s", min=0, max=3600),
          ]},
+        {"id": "presets", "title": "Presets", "icon": "flame",
+         "description": "Temperatures for /preheat. Mooncord's own presets can be changed but not removed.",
+         "presets": True, "fields": []},
+        {"id": "moonraker", "title": "Moonraker", "icon": "server",
+         "description": "How Mooncord reaches the printer.",
+         "fields": [
+             _field("connection", "moonraker_url", "url", "Moonraker URL",
+                    "Usually http://127.0.0.1 when Mooncord runs on the printer.", placeholder="http://127.0.0.1"),
+             _field("connection", "moonraker_token", "secret", "API key",
+                    "Only needed when Moonraker asks for a login: Mainsail or Fluidd → Settings → API key."),
+             _field("connection", "moonraker_socket_url", "url", "WebSocket URL",
+                    "Only if the WebSocket is somewhere else; empty uses the Moonraker URL.", optional=True,
+                    placeholder="ws://127.0.0.1/websocket", heading="Advanced", fold_section=True,
+                    heading_help="Rarely needed: the defaults suit Mooncord on the printer."),
+             _field("connection", "moonraker_retry_interval", "number", "Reconnect every",
+                    "How long to wait before trying again when Moonraker is gone.", unit="s", min=1, max=300),
+         ]},
         {"id": "snapshot", "title": "Webcam snapshot", "icon": "camera",
          "description": "The webcam picture on the status cards. Test it to see what Mooncord gets.",
          "snapshot": True,
          "fields": [
-             _field("snapshot", "enabled", "bool", "Webcam pictures", "Off: the cards have no webcam picture.",
-                    wide=True),
-             _field("snapshot", "backend", "select", "Renderer",
-                    "What turns, mirrors and resizes the picture. GraphicsMagick and FFmpeg must be installed on "
-                    "the printer (else Pillow does it). None posts it as the webcam sends it.",
+             _field("snapshot", "backend", "select", "Renderer", heading="Picture",
+                    heading_help="How Mooncord turns, mirrors and shrinks the webcam's picture.",
+                    fold_section=True, fold_summary=["snapshot.backend"],
+                    help="GraphicsMagick and FFmpeg must be installed on "
+                    "the printer (else Pillow does it). None: no webcam picture, an empty pixel in its place.",
                     options=[{"value": "pillow", "label": "Pillow"}, {"value": "graphicsmagick", "label": "GraphicsMagick"},
                              {"value": "ffmpeg", "label": "FFmpeg"}, {"value": "none", "label": "None"}],
-                    aliases={"sharp": "pillow", "jimp": "pillow", "gm": "graphicsmagick", "": "pillow"},
-                    depends="snapshot.enabled"),
+                    aliases={"sharp": "pillow", "jimp": "pillow", "gm": "graphicsmagick", "": "pillow"}),
              _field("snapshot", "max_width", "number", "Largest width",
                     "Wider pictures are made smaller: faster to post. 0 keeps the webcam's size.",
                     unit="px", min=0, max=7680, depends="snapshot.backend!=none"),
              _field("snapshot", "quality", "number", "JPEG quality",
                     "For pictures the renderer changes (smaller, turned or mirrored). Lower is smaller.",
                     min=10, max=100, depends="snapshot.backend!=none"),
-             _field("snapshot", "enable_before_snapshot_commands", "bool", "Do something before",
-                    "Like switching the light on.", depends="snapshot.enabled"),
+             _field("snapshot", "enable_before_snapshot_commands", "bool", "Run commands",
+                    "G-code, HTTP requests or Moonraker commands.", heading="Before the picture", depends="snapshot.backend!=none",
+                    heading_help="Like switching the light on, for every picture Mooncord takes.",
+                    fold_section="Commands before and after", fold_help="G-code, HTTP requests or Moonraker commands around every picture.",
+                    fold_summary=["snapshot.enable_before_snapshot_commands", "snapshot.enable_after_snapshot_commands"]),
              _field("snapshot", "delay_before_snapshot_commands", "number", "Then wait",
                     "Before each command and the picture.", unit="ms", min=0, max=60000,
                     depends="snapshot.enable_before_snapshot_commands"),
-             _field("snapshot", "before_snapshot_commands", "tasks", "Before the picture", "", optional=True,
+             _field("snapshot", "before_snapshot_commands", "tasks", "Commands", "", optional=True,
                     depends="snapshot.enable_before_snapshot_commands"),
-             _field("snapshot", "enable_after_snapshot_commands", "bool", "Do something after",
-                    "Like switching the light off again.", depends="snapshot.enabled"),
+             _field("snapshot", "enable_after_snapshot_commands", "bool", "Run commands",
+                    "G-code, HTTP requests or Moonraker commands.", heading="After the picture", depends="snapshot.backend!=none",
+                    heading_help="Like switching the light off again."),
              _field("snapshot", "delay_after_snapshot_commands", "number", "Then wait",
                     "Before each command.", unit="ms", min=0, max=60000,
                     depends="snapshot.enable_after_snapshot_commands"),
-             _field("snapshot", "after_snapshot_commands", "tasks", "After the picture", "", optional=True,
+             _field("snapshot", "after_snapshot_commands", "tasks", "Commands", "", optional=True,
                     depends="snapshot.enable_after_snapshot_commands"),
-         ]},
-        {"id": "notifications", "title": "Notifications", "icon": "bell",
-         "description": "What Mooncord tells you about besides the print itself.",
-         "fields": [
-             _field("notifications", "gcode_notifications", "bool", "Console messages",
-                    "Post what macros print with RESPOND or M118."),
-             _field("notifications", "moonraker_throttle", "bool", "Throttling",
-                    "Warn when the Raspberry Pi is throttled or undervolted."),
-             _field("notifications", "timelapse", "bool", "Timelapses", "Post a print's timelapse when it is rendered."),
-             _field("notifications", "temp_notifications", "bool", "Temperature reached",
-                    "Tell who set a temperature with /temp when the heater gets there."),
-             _field("notifications", "gcode_blacklist", "list", "Hide console messages",
-                    "One pattern per line, like /^Time Left.*$/g. Matching messages are not posted.", optional=True),
-             _field("notifications", "gcode_whitelist", "list", "Only these console messages",
-                    "One pattern per line. When set, only matching messages are posted.", optional=True),
          ]},
         {"id": "timelapse", "title": "Timelapse", "icon": "film",
          "description": "Timelapses that Mooncord renders itself.",
@@ -155,9 +150,24 @@ def schema() -> list[dict]:
              _field("timelapse", "ffmpeg_height", "number", "Video height", "Smaller videos fit Discord's limit.",
                     unit="px", min=144, max=2160),
          ]},
-        {"id": "presets", "title": "Presets", "icon": "flame",
-         "description": "Temperatures for /preheat. Mooncord's own presets can be changed but not removed.",
-         "presets": True, "fields": []},
+        {"id": "language", "title": "Language & look", "icon": "palette",
+         "description": "How Mooncord talks and looks in Discord.",
+         "fields": [
+             _field("language", "messages", "select", "Messages", "Cards, buttons and answers.", options=languages),
+             _field("language", "commands", "select", "Commands",
+                    "The slash commands' names and descriptions. Discord takes a while to show new ones.",
+                    options=languages),
+             _field("message", "asset", "select", "Icon set", "The pictures and colours of the cards.",
+                    options=icon_sets, preview="icons", heading="Cards", fold_section=True,
+                    heading_help="What the cards and graphs look like."),
+             _field("general", "graph_quality", "select", "Graphs",
+                    "Smoother edges take the printer's computer longer to draw.",
+                    options=[{"value": "fast", "label": "Fast"}, {"value": "balanced", "label": "Balanced"},
+                             {"value": "smooth", "label": "Smooth"}]),
+             _field("general", "temp_unit", "text", "Temperature unit", "Shown after temperatures.", max_length=4),
+             _field("general", "custom_info", "text", "Info text", "The last line of /info.", max_length=200,
+                    optional=True),
+         ]},
         {"id": "buttons", "title": "Custom buttons", "icon": "button",
          "description": "Your own buttons on the status cards: run macros with a click.",
          "buttons": True, "fields": []},
@@ -258,12 +268,10 @@ def _clean(field: dict, value: object) -> str | list[str] | None:
         items = [str(item).strip() for item in (value if isinstance(value, list) else []) if str(item).strip()]
         for item in items:
             _plain(field_id, item)
-            kind_name, _, target = item.partition(":")
-            kind_name, target = kind_name.strip().lower(), target.strip()
-            if kind_name not in TASK_KINDS or not target:
-                raise SettingsError(field_id, f"{field['label']}: “{item}” is not a G-code or a web address")
-            if kind_name != "gcode" and not re.fullmatch(r"https?://\S+", target):
-                raise SettingsError(field_id, f"{field['label']}: {target} is not an http(s) address")
+            try:
+                tasks.parse(item)
+            except tasks.TaskError as error:
+                raise SettingsError(field_id, f"{field['label']}: {error}") from error
         return items
     if kind == "list":
         items = value if isinstance(value, list) else str(value or "").splitlines()

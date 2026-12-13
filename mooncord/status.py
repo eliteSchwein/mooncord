@@ -175,8 +175,6 @@ class StatusService:
     async def image(self, kind: str, context: dict, options: dict) -> tuple[str, bytes] | None:
         """The card image: a webcam snapshot or one of the graphs."""
         if kind == "webcam":
-            if not self.webcams.enabled:
-                return None
             snapshot = await self.webcams.capture()
             return (image_name("snapshot", snapshot), snapshot) if snapshot else self.job.asset("snapshot-error.png")
         data = None

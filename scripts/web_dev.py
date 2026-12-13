@@ -95,8 +95,10 @@ class FakeBot:
         if not names:
             return {**answer, "webcam": "", "error": "Moonraker has no webcam: add one in Mainsail or Fluidd (Settings → Webcams)."}
         name = name if name in names else names[0]
-        if str(snapshot.get("enabled", "true")).strip().lower() == "false":
-            return {**answer, "webcam": name, "error": "Webcam pictures are off."}
+        if str(snapshot.get("backend", "")).strip().lower() == "none":
+            from mooncord.webcam import EMPTY_PIXEL
+            return {**answer, **discord_bot.snapshot_preview(EMPTY_PIXEL), "webcam": name, "bytes": len(EMPTY_PIXEL),
+                    "renderer": "none: an empty pixel in place of the picture", "seconds": 0}
         if name == "broken-cam":
             return {**answer, "webcam": name, "error": "No picture from http://127.0.0.1/webcam2/?action=snapshot: "
                                                        "the webcam returned HTTP 503 (text/html)"}

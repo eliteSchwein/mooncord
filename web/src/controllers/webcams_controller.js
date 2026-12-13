@@ -82,8 +82,8 @@ export default class extends Controller {
 
   render() {
     this.element.replaceChildren(
-      h("div.webcams__head", {}, h("span.server__label", {}, "Webcams"),
-        h("span.field__help", {}, "The same list as in Mainsail and Fluidd.")),
+      h("div.webcams__head", {}, h("h3.group__subtitle", {}, "Webcams"),
+        h("p.field__help", {}, "The same list as in Mainsail and Fluidd.")),
       this.cams.length ? h("div.cams", {}, this.cams.map((cam) => this.row(cam)))
         : h("p.notice.notice--empty", {}, "Moonraker has no webcam yet."),
       h("button.button.button--outlined.webcams__add", { type: "button", onclick: () => this.edit() }, icon("plus"), "Add webcam"))
