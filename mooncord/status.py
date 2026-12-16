@@ -264,6 +264,8 @@ class StatusService:
             current, current_meta = self.current_status, self._meta(self.current_status)
         if status == "complete" and current == "startup":
             status, meta = "ready", self._meta("ready")
+        if status == "printing" and current == "botstart":
+            bypass = True  # Mooncord started during a print: show where it is now, not at the next 10 %
 
         if not get_bool(current_meta, "allow_same") and status == current:
             return
@@ -294,9 +296,10 @@ class StatusService:
         card = await self.card(embed_id, images=post)
         if post:
             await self.notifier.broadcast(card)
-        if has_cooldown and self.use_percent:
-            self.cooldown = int(get_float(self.config, "cooldown", 5))
-            self.interval = int(get_float(self.config, "min_interval", 15))
+            # Only after a post: a cooldown started by every 1 % step held back the 10 % posts of a fast print.
+            if has_cooldown and self.use_percent:
+                self.cooldown = int(get_float(self.config, "cooldown", 5))
+                self.interval = int(get_float(self.config, "min_interval", 15))
         await self._set_presence(meta, card.activity)
 
     def _progress_changed(self, progress: float, bypass: bool) -> bool:

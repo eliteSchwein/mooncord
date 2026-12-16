@@ -176,3 +176,26 @@ def test_prompt_is_broadcast_and_closed(sections):
         assert "Question" in str(closed) and "custom_id" not in str(closed)
 
     asyncio.run(scenario())
+
+
+def test_started_mid_print_it_posts_the_progress_and_every_10_percent(sections):
+    async def scenario():
+        service, connection, notifier = make_service(sections)
+        connection.state["print_stats"].update(state="printing", filename="cube.gcode")
+        connection.state["display_status"]["progress"] = 0.66
+        await service.update()  # Mooncord starts during the print
+        posted = [round(service.current_percent * 100)] if notifier.sent else []
+        # A fast print: 1 % every 2.5 s, while the 5 s cooldown counts down once a second.
+        for percent in range(67, 92):
+            connection.state["display_status"]["progress"] = percent / 100
+            before = len(notifier.sent)
+            await service.update()
+            if len(notifier.sent) > before:
+                posted.append(percent)
+            for _ in range(2):
+                await service._tick_cooldown()
+        return posted, notifier
+
+    posted, notifier = asyncio.run(scenario())
+    assert posted == [66, 70, 80, 90]
+    assert set(titles(notifier)) == {"## Printing"}

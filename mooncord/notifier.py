@@ -20,6 +20,7 @@ class Notifier:
         # Last replaceable message (status or notification) we sent per channel.
         self._last: dict[int, int] = {}
         self._lock = asyncio.Lock()
+        self._told_nowhere = False  # the warning that no channel gets the posts, once until one does
 
     def blocked(self, embed_id: str) -> bool:
         return embed_id in get_list(section(self.sections, "notifications"), "embed_blacklist")
@@ -27,7 +28,14 @@ class Notifier:
     async def broadcast(self, card: Card, replace: bool = True) -> list[discord.Message]:
         sent: list[discord.Message] = []
         async with self._lock:
-            for channel in await self._targets():
+            targets = await self._targets()
+            if not targets and not self._told_nowhere:
+                self._told_nowhere = True
+                logger.warning("No channel gets the status posts: choose one with /editchannel or on the settings "
+                               "page (Servers & users), or use /notifyme")
+            elif targets:
+                self._told_nowhere = False
+            for channel in targets:
                 try:
                     if replace:
                         await self._remove_previous(channel)
