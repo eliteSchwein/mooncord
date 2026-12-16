@@ -68,6 +68,8 @@ def schema() -> list[dict]:
              _field("notifications", "moonraker_throttle", "bool", "Throttling",
                     "Warn when the Raspberry Pi is throttled or undervolted."),
              _field("notifications", "timelapse", "bool", "Timelapses", "Post a print's timelapse when it is rendered."),
+             _field("notifications", "dialogs", "bool", "Dialogs",
+                    "Post the dialogs macros open with action:prompt, with their buttons. Pressing one runs its G-code."),
              _field("notifications", "temp_notifications", "bool", "Temperature reached",
                     "Tell who set a temperature with /temp when the heater gets there."),
              _field("notifications", "gcode_notifications", "bool", "Post them",

@@ -165,8 +165,22 @@ def test_every_status_card_serializes(sections):
     assert "2 updates available" in update
 
 
+PROMPT = ["// action:prompt_begin Question", "// action:prompt_button Yes|YES", "// action:prompt_show"]
+
+
+def test_dialogs_are_off_by_default(sections):
+    async def scenario():
+        service, _, notifier = make_service(sections)
+        for line in PROMPT:
+            await service.handle("notify_gcode_response", [line])
+        assert notifier.sent == []
+
+    asyncio.run(scenario())
+
+
 def test_prompt_is_broadcast_and_closed(sections):
     async def scenario():
+        sections["notifications"]["dialogs"] = "true"
         service, _, notifier = make_service(sections)
         for line in ["// action:prompt_begin Question", "// action:prompt_button Yes|YES", "// action:prompt_show"]:
             await service.handle("notify_gcode_response", [line])

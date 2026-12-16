@@ -447,7 +447,7 @@ class StatusService:
         action, prompt = self.prompts.feed(response)
         if action == "show" and prompt is not None:
             await self._close_prompts()
-            if not self.notifier.blocked("prompt"):
+            if get_bool(section(self.sections, "notifications"), "dialogs", False) and not self.notifier.blocked("prompt"):
                 self._prompt_messages = await self.notifier.broadcast(Card(prompt.view()), replace=False)
                 self._shown_prompt = prompt
         elif action == "end":
