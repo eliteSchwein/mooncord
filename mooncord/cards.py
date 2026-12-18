@@ -236,6 +236,7 @@ class CardRenderer:
         footer = self.text(config.get("footer") or strings.get("footer"), context)
         paginated = bool(re.fullmatch(r"\d+/\d+", str(context.get("pages", ""))))
         beside_thumbnail: tuple[str, bytes] | None = None
+        heading_thumbnail: tuple[str, bytes] | None = None
         if footer and paginated:
             # Paginated: the page counter goes to the top right, where a thumbnail would be.
             container.add_item(ui.Section(ui.TextDisplay(heading[:TEXT_LIMIT]), accessory=ui.Button(
@@ -260,9 +261,15 @@ class CardRenderer:
             container.add_item(ui.MediaGallery(discord.MediaGalleryItem(media=f"attachment://{thumbnail[0]}")))
         elif thumbnail is not None:
             files.append(thumbnail)
-            container.add_item(ui.Section(
-                ui.TextDisplay(heading[:TEXT_LIMIT]), accessory=ui.Thumbnail(media=f"attachment://{thumbnail[0]}")
-            ))
+            # The heading and the first field group share one section beside the thumbnail; the heading alone left
+            # an empty gap as tall as the thumbnail, with the fields only below it.
+            if (get_bool(config, "filament_tiles") or gallery or entries or config.get("sensor_buttons")
+                    or config.get("fields_style") == "code" or config.get("image_position") == "side"):
+                container.add_item(ui.Section(
+                    ui.TextDisplay(heading[:TEXT_LIMIT]), accessory=ui.Thumbnail(media=f"attachment://{thumbnail[0]}")
+                ))
+            else:
+                heading_thumbnail = thumbnail
         else:
             container.add_item(ui.TextDisplay(heading[:TEXT_LIMIT]))
 
@@ -303,18 +310,28 @@ class CardRenderer:
         blocks = [block for block in blocks if block]
         if beside_thumbnail is not None and not blocks:
             blocks = [LineBlock([("\u200b", "")])]
+        if heading_thumbnail is not None and not blocks:
+            container.add_item(ui.Section(
+                ui.TextDisplay(heading[:TEXT_LIMIT]), accessory=ui.Thumbnail(media=f"attachment://{heading_thumbnail[0]}")
+            ))
         # `image_position: side` puts the image beside the last field group (a legend) instead of below.
         beside = image is not None and bool(blocks) and config.get("image_position") == "side"
         for index, block in enumerate(blocks):
             # A little space below the heading, a thin divider between field groups.
-            container.add_item(ui.Separator(visible=index > 0, spacing=discord.SeparatorSpacing.small))
+            if heading_thumbnail is None or index > 0:
+                container.add_item(ui.Separator(visible=index > 0, spacing=discord.SeparatorSpacing.small))
             if isinstance(block, CodeBlock):
                 text = code_view(block)
             elif isinstance(block, LineBlock):
                 text = "\n".join(f"{name}  {value}" if value else name for name, value in block)
             else:
                 text = fields_view(block)
-            if beside_thumbnail is not None and index == 0:
+            if heading_thumbnail is not None and index == 0:
+                container.add_item(ui.Section(
+                    ui.TextDisplay(heading[:TEXT_LIMIT]), ui.TextDisplay(text[:TEXT_LIMIT]),
+                    accessory=ui.Thumbnail(media=f"attachment://{heading_thumbnail[0]}"),
+                ))
+            elif beside_thumbnail is not None and index == 0:
                 container.add_item(ui.Section(
                     ui.TextDisplay(text[:TEXT_LIMIT]), accessory=ui.Thumbnail(media=f"attachment://{beside_thumbnail[0]}")
                 ))

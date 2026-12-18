@@ -421,7 +421,8 @@ class StatusService:
         display = update.get("display_status")
         if isinstance(display, dict) and isinstance(display.get("message"), str) and display["message"]:
             await self._display_message(display["message"])
-        if self.current_status == "printing" and self.use_percent:
+        # From "start" on, Klipper only reports the progress: without this the status stayed "start" for the whole print.
+        if self.current_status == "start" or (self.current_status == "printing" and self.use_percent):
             await self.update()
 
     async def _display_message(self, message: str) -> None:

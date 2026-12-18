@@ -213,3 +213,38 @@ def test_started_mid_print_it_posts_the_progress_and_every_10_percent(sections):
     posted, notifier = asyncio.run(scenario())
     assert posted == [66, 70, 80, 90]
     assert set(titles(notifier)) == {"## Printing"}
+
+
+def test_a_started_print_moves_on_to_printing_from_progress_updates_alone(sections):
+    """Klipper sends print_stats.state once; after that only the progress changes."""
+    async def scenario():
+        service, connection, notifier = make_service(sections)
+        await service.update()
+        connection.state["print_stats"].update(state="printing", filename="cube.gcode")
+        await service.handle("notify_status_update", [{"print_stats": {"state": "printing"}}])
+        assert service.current_status == "start"
+        for percent in range(1, 12):
+            connection.state["display_status"]["progress"] = percent / 100
+            await service.handle("notify_status_update", [{"display_status": {"progress": percent / 100}}])
+        return service, notifier
+
+    service, notifier = asyncio.run(scenario())
+    assert service.current_status == "printing" and service.current_percent == 0.11
+    assert titles(notifier) == ["## Printer Ready", "## Print started", "## Printing"]
+
+
+def test_the_thumbnail_sits_beside_the_heading_and_the_first_fields(sections):
+    """The heading alone beside the thumbnail left a gap as tall as the thumbnail above the fields."""
+    from discord import ui
+
+    async def scenario():
+        service, _, _ = make_service(sections)
+        return service.renderer.render("printjob_printing", service.context({}),
+                                       thumbnail=("thumbnail.png", b"\x89PNG"), image=("snapshot.jpg", b"jpg"))
+
+    card = asyncio.run(scenario())
+    container = card.view.children[0]
+    section = next(item for item in container.children if isinstance(item, ui.Section))
+    heading, fields = (child.content for child in section.children)
+    assert heading.startswith("## Printing") and "Print Time" in fields and "Progress" in fields
+    assert isinstance(section.accessory, ui.Thumbnail)
