@@ -270,6 +270,17 @@ def test_exclude_select_marks_default_and_confirm_excludes_it(sections):
     asyncio.run(scenario())
 
 
+def test_exclude_button_shows_for_empty_exclude_object_section(sections):
+    async def scenario():
+        router, service, connection = make(sections)
+        service.current_status = "printing"
+        connection.state["configfile"]["config"] = {"exclude_object": {}}  # a bare [exclude_object] section
+        card = await service.card("printjob_printing")
+        assert "mooncord:button:printjob_exclude" in set(custom_ids(card.view.to_components()[0]))
+
+    asyncio.run(scenario())
+
+
 def test_temp_modal_and_submission(sections):
     async def scenario():
         router, service, connection = make(sections)

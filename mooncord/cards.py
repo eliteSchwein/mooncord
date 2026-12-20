@@ -688,7 +688,9 @@ class CardRenderer:
         if self.text(config.get("enabled", "true"), context).lower() == "false":
             return None
         for path in get_list(config, "required_cache"):
-            if not lookup(context, path):
+            # Present, as in JavaScript: an empty section such as a bare `[exclude_object]` ({}) still counts.
+            value = lookup(context, path)
+            if value is None or value is False or value == 0 or value == "":
                 return None
         # Mooncord's buttons have their label in the locale; the user's own can give one in mooncord.cfg.
         label = self.text(self.locale.get(f"buttons.{name}.label") or config.get("label"), context) or None
