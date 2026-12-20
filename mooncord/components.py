@@ -27,7 +27,8 @@ import discord
 from discord import ui
 
 from . import filament
-from .cards import BUTTON_PREFIX, SELECT_PREFIX, Card, split_custom_id
+from .afc import ACTIONS as AFC_ACTIONS, PROMPTS as AFC_PROMPTS, Afc, submitted as submitted_fields
+from .cards import BUTTON_PREFIX, SELECT_PREFIX, STATE_SEPARATOR, Card, split_custom_id
 from .config import get_bool, get_list, section
 from .console import FAILED, RUNNING, Console, ConsoleResult
 from .database import MooncordDatabase, toggle
@@ -158,9 +159,10 @@ class ComponentRouter:
             self._wait_message, self._macros, self._delete_file, self._camera, self._websocket,
             self._update_rest, self._exclude, self._start_print, self._embed, self._message, self._reconnect,
             self._refresh, self._list, self._download, self._page, self._delete_message, self._setup_close,
-            self._notifications, self._tune,
+            self._notifications, self._tune, self._afc,
         )
         self.tune = Tune(status)
+        self.afc = Afc(status)
 
     # -- routing -----------------------------------------------------------
 
@@ -252,6 +254,9 @@ class ComponentRouter:
             interaction, name, state, config, get_list(config, "functions"),
             card_author(interaction.message), card_title(interaction.message),
         )
+        if name in AFC_PROMPTS:  # a modal or a select is the first answer, so the button must not be acknowledged
+            await self._afc_prompt(action)
+            return
         if config.get("modal"):
             await self.send_modal(interaction, config["modal"])
             return
@@ -335,6 +340,72 @@ class ComponentRouter:
         await self.tune.apply(action.name, action.state)
         await self._edit(action, await self.tune.card())
         return True
+
+    async def _afc(self, action: Action) -> bool:
+        """The load, unload and eject buttons of the /afc card: the lane shows as busy meanwhile."""
+        if action.name not in AFC_ACTIONS:
+            return False
+        lane = self.afc.lane(action.state)
+        if reason := self.afc.refusal(action.name, lane):
+            await action.interaction.followup.send(reason, ephemeral=True)
+            return True
+
+        async def redraw() -> None:
+            await self._edit(action, await self.afc.card(self.afc.view_of(lane.name)))
+
+        await self.afc.move(action.name, lane, redraw)
+        return True
+
+    async def _afc_prompt(self, action: Action) -> None:
+        """The edit button opens a modal, the Infinite Spool button an ephemeral select."""
+        interaction, user = action.interaction, action.interaction.user
+        lane = self.afc.lane(action.state)
+        if action.name == "afc_edit" and not self.permissions.allows("afc_edit", user, "modal"):
+            await self._send(interaction, self._no_permission(user), ephemeral=True)
+        elif reason := self.afc.refusal(action.name, lane):
+            await self._send(interaction, reason, ephemeral=True)
+        elif action.name == "afc_edit":
+            modal_id = f"{MODAL_PREFIX}afc_edit{STATE_SEPARATOR}{lane.name}"
+            await interaction.response.send_modal(self.afc.edit_modal(lane, modal_id[:100]))
+        else:
+            await interaction.response.send_message(view=self.afc.runout_view(lane), ephemeral=True)
+
+    async def _afc_unit(self, interaction: discord.Interaction, key: str) -> None:
+        await interaction.response.defer()
+        card = await self.afc.card(key)
+        await interaction.edit_original_response(view=card.view, attachments=card.discord_files())
+
+    async def _afc_runout(self, interaction: discord.Interaction, name: str, target: str) -> None:
+        """The select of the Infinite Spool message: set the lane that takes over, or none."""
+        lane = self.afc.lane(name)
+        if reason := self.afc.refusal("afc_runout", lane):
+            await self._send(interaction, reason, ephemeral=True)
+            return
+        script = self.afc.runout_script(lane, target)
+        await interaction.response.defer()
+
+        async def redraw() -> None:
+            pass
+
+        await self.afc.execute(name, "saving", script, redraw)
+        text = f"♾️ **{name}** → {target if target.upper() != 'NONE' else '—'}"
+        await interaction.edit_original_response(view=text_view(text), attachments=[])
+
+    async def _afc_edit(self, interaction: discord.Interaction, name: str, fields: dict[str, str]) -> None:
+        """The edit modal of a lane: set its material, colour and weight, then redraw the card."""
+        lane = self.afc.lane(name)
+        if reason := self.afc.refusal("afc_edit", lane):
+            await self._send(interaction, reason, ephemeral=True)
+            return
+        script = self.afc.edit_script(lane, fields)
+        await interaction.response.defer()
+
+        async def redraw() -> None:
+            card = await self.afc.card(self.afc.view_of(name))
+            if interaction.message is not None:
+                await interaction.edit_original_response(view=card.view, attachments=card.discord_files())
+
+        await self.afc.execute(name, "saving", script, redraw)
 
     async def _delete_file(self, action: Action) -> bool:
         root = action.config.get("root_path")
@@ -582,6 +653,12 @@ class ComponentRouter:
         if name == "afc_map":
             await self._afc_map(interaction, state, value)
             return
+        if name == "afc_unit":
+            await self._afc_unit(interaction, value)
+            return
+        if name == "afc_runout":
+            await self._afc_runout(interaction, state, value)
+            return
         await interaction.response.defer()
         if name == "status_webcam":
             if self.status.webcams.choose(value):
@@ -733,6 +810,7 @@ class ComponentRouter:
         return modal
 
     async def _modal_submit(self, interaction: discord.Interaction, modal_id: str) -> None:
+        modal_id, _, state = modal_id.partition(STATE_SEPARATOR)  # a modal can carry a state, like a lane
         if not self.permissions.allows(modal_id, interaction.user, "modal"):
             await self._send(interaction, self._no_permission(interaction.user), ephemeral=True)
             return
@@ -747,6 +825,8 @@ class ComponentRouter:
             await interaction.followup.send(self.answer(key, user))
         elif modal_id == "temp_target":
             await self._temp_targets(interaction, values)
+        elif modal_id == "afc_edit":
+            await self._afc_edit(interaction, state, submitted_fields(interaction.data.get("components", [])))
         else:
             await self._send(interaction, self.answer("messages.errors.not_ready", user), ephemeral=True)
 

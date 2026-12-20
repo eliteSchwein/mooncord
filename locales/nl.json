@@ -287,6 +287,26 @@
             "material_mismatch": "${material} in plaats van ${needed}",
             "not_enough_filament": "Nog maar ${weight} over",
             "in_toolhead": "In de printkop",
+            "afc_empty": "Leeg",
+            "afc_load": "Laden",
+            "afc_unload": "Ontladen",
+            "afc_eject": "Uitwerpen",
+            "afc_edit": "Bewerken",
+            "afc_runout_short": "Spoel",
+            "afc_loading": "Laden…",
+            "afc_unloading": "Ontladen…",
+            "afc_ejecting": "Uitwerpen…",
+            "afc_saving": "Opslaan…",
+            "afc_no_colour": "Geen kleur ingesteld",
+            "afc_unit": "Unit",
+            "afc_no_units": "Geen AFC-units gevonden",
+            "afc_edit_title": "Baan ${lane} bewerken",
+            "afc_material": "Materiaal",
+            "afc_colour": "Kleur (#RRGGBB)",
+            "afc_weight": "Gewicht (g)",
+            "afc_runout": "Infinite Spool",
+            "afc_runout_off": "Uitgeschakeld (geen vervanging)",
+            "afc_runout_hint": "Baan die overneemt als `${lane}` leeg is",
             "weight": "Gewicht",
             "length": "Lengte",
             "first_layer": "Eerste laag",
@@ -307,6 +327,9 @@
         },
         "tune": {
             "title": "Afstellen"
+        },
+        "afc": {
+            "title": "AFC"
         },
         "printjob_afc_map": {
             "title": "Baantoewijzing"
@@ -419,6 +442,14 @@
             "no_files_found": "Er zijn geen bestanden!",
             "no_permission": "Je hebt niet de juiste rechten, `${username}`",
             "not_ready": "Deze opdracht is niet gereed, `${username}`!",
+            "afc_missing": "Op deze printer is geen AFC gevonden, `${username}`!",
+            "afc_printing": "De AFC-banen kunnen tijdens het printen niet worden gewijzigd.",
+            "afc_busy": "De AFC is bezig, wacht tot het klaar is.",
+            "afc_lane_not_found": "Deze baan bestaat niet.",
+            "afc_not_loadable": "Deze baan heeft geen filament om te laden.",
+            "afc_not_loaded": "Deze baan zit niet in de printkop.",
+            "afc_loaded": "Ontlaad de baan eerst uit de printkop.",
+            "afc_invalid": "Ongeldige waarde voor de baan.",
             "input_not_a_number": "Het invoerveld voor `${input}` mag alleen cijfers bevatten, `${username}`!",
             "preheat_over_max": "De temperatuur `${temp}` ligt boven het maximum van `${max_temp}`, `${username}`!",
             "preheat_below_min": "De temperatuur `${temp}` ligt onder het minimum van `${min_temp}`, `${username}`!",
@@ -663,6 +694,10 @@
         }
     },
     "commands": {
+        "afc": {
+            "description": "AFC-units en banen tonen",
+            "command": "afc"
+        },
         "tune": {
             "description": "Snelheid, flow, Z-offset en pressure advance afstellen",
             "command": "tune",

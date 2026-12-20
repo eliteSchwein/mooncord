@@ -287,6 +287,26 @@
             "material_mismatch": "${material} statt ${needed}",
             "not_enough_filament": "Nur noch ${weight} übrig",
             "in_toolhead": "Im Druckkopf",
+            "afc_empty": "Leer",
+            "afc_load": "Laden",
+            "afc_unload": "Entladen",
+            "afc_eject": "Auswerfen",
+            "afc_edit": "Bearbeiten",
+            "afc_runout_short": "Spule",
+            "afc_loading": "Lädt…",
+            "afc_unloading": "Entlädt…",
+            "afc_ejecting": "Wirft aus…",
+            "afc_saving": "Speichert…",
+            "afc_no_colour": "Keine Farbe gesetzt",
+            "afc_unit": "Einheit",
+            "afc_no_units": "Keine AFC-Einheiten gefunden",
+            "afc_edit_title": "Spur ${lane} bearbeiten",
+            "afc_material": "Material",
+            "afc_colour": "Farbe (#RRGGBB)",
+            "afc_weight": "Gewicht (g)",
+            "afc_runout": "Infinite Spool",
+            "afc_runout_off": "Deaktiviert (kein Ersatz)",
+            "afc_runout_hint": "Spur, die übernimmt, wenn `${lane}` leer ist",
             "weight": "Gewicht",
             "length": "Länge",
             "first_layer": "Erste Schicht",
@@ -302,6 +322,9 @@
         },
         "tune": {
             "title": "Feinabstimmung"
+        },
+        "afc": {
+            "title": "AFC"
         },
         "printjob_afc_map": {
             "title": "Spurzuordnung"
@@ -414,6 +437,14 @@
             "no_files_found": "Es sind derzeit keine Dateien vorhanden!",
             "no_permission": "Du hast nicht die Rechte dazu,`${username}`",
             "not_ready": "Der Befehl ist noch nicht bereit, `${username}`!",
+            "afc_missing": "Auf diesem Drucker wurde kein AFC gefunden, `${username}`!",
+            "afc_printing": "Die AFC-Spuren können während des Drucks nicht geändert werden.",
+            "afc_busy": "Das AFC ist beschäftigt, warte bis es fertig ist.",
+            "afc_lane_not_found": "Diese Spur existiert nicht.",
+            "afc_not_loadable": "Diese Spur hat kein Filament zum Laden.",
+            "afc_not_loaded": "Diese Spur ist nicht im Druckkopf.",
+            "afc_loaded": "Entlade die Spur zuerst aus dem Druckkopf.",
+            "afc_invalid": "Ungültiger Wert für die Spur.",
             "input_not_a_number": "Das Eingabefeld `${input}` darf nur Nummern beinhalten, `${username}`!",
             "preheat_over_max": "Die Temperatur `${temp}` liegt über dem Maximum von `${max_temp}`, `${username}`!",
             "preheat_below_min": "Die Temperatur `${temp}` liegt unter dem Minimum von `${min_temp}`, `${username}`!",
@@ -658,6 +689,10 @@
         }
     },
     "commands": {
+        "afc": {
+            "description": "AFC-Einheiten und Spuren anzeigen",
+            "command": "afc"
+        },
         "tune": {
             "description": "Geschwindigkeit, Flussrate, Z-Versatz und Pressure Advance anpassen",
             "command": "tune",

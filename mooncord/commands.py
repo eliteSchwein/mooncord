@@ -10,6 +10,7 @@ import re
 import discord
 from discord import app_commands
 
+from .afc import Afc
 from .autocomplete import Suggestions
 from .config import get_list, section
 from .database import MooncordDatabase, toggle
@@ -94,6 +95,7 @@ class Commands:
             ("power", "power", "Toggle a Moonraker power device", self.power),
             ("restart", "restart", "Restart a Moonraker service, firmware, or host", self.restart),
             ("tune", "tune", "Tune speed, flow, Z offset and pressure advance", self.tune),
+            ("afc", "afc", "Show the AFC units and lanes", self.afc),
             ("pidtune", "pidtune", "Calibrate a printer heater", self.pid_tune),
             ("saveconfig", "saveconfig", "Save pending Klipper settings and restart firmware", self.save_config),
             ("dump", "dump", "Download Mooncord diagnostics", self.dump),
@@ -456,6 +458,16 @@ class Commands:
         tune = Tune(self.status)
         await tune.set(speed, flow, z_offset, pressure_advance)
         await self.show(interaction, await tune.card())
+
+    @requires("afc")
+    async def afc(self, interaction: discord.Interaction) -> None:
+        """The AFC card: the units and lanes with buttons to load, unload, eject and edit them."""
+        if self.status is None or self.status.connection.klippy_state != "ready":
+            raise Answer(self.answer("messages.errors.not_ready", interaction.user, "Klipper is not ready."))
+        afc = self.router.afc if self.router is not None else Afc(self.status)
+        if not afc.present:
+            raise Answer(self.answer("messages.errors.afc_missing", interaction.user, "No AFC was found on this printer."))
+        await self.show(interaction, await afc.card())
 
     @requires("pidtune")
     async def pid_tune(self, interaction: discord.Interaction, heater: str, temperature: app_commands.Range[int, 1]) -> None:

@@ -284,6 +284,26 @@
             "material_mismatch": "${material} instead of ${needed}",
             "not_enough_filament": "Only ${weight} left",
             "in_toolhead": "In the toolhead",
+            "afc_empty": "Empty",
+            "afc_load": "Load",
+            "afc_unload": "Unload",
+            "afc_eject": "Eject",
+            "afc_edit": "Edit",
+            "afc_runout_short": "Spool",
+            "afc_loading": "Loading…",
+            "afc_unloading": "Unloading…",
+            "afc_ejecting": "Ejecting…",
+            "afc_saving": "Saving…",
+            "afc_no_colour": "No colour set",
+            "afc_unit": "Unit",
+            "afc_no_units": "No AFC units found",
+            "afc_edit_title": "Edit Lane ${lane}",
+            "afc_material": "Material",
+            "afc_colour": "Colour (#RRGGBB)",
+            "afc_weight": "Weight (g)",
+            "afc_runout": "Infinite Spool",
+            "afc_runout_off": "Disabled (no replacement)",
+            "afc_runout_hint": "Lane taking over when `${lane}` runs out",
             "weight": "Weight",
             "length": "Length",
             "first_layer": "First Layer",
@@ -299,6 +319,9 @@
         },
         "tune": {
             "title": "Tune"
+        },
+        "afc": {
+            "title": "AFC"
         },
         "printjob_afc_map": {
             "title": "Lane Mapping"
@@ -409,6 +432,14 @@
             "no_files_found": "There are currently no Files!",
             "no_permission": "You dont have the Permission for this Action, `${username}`",
             "not_ready": "This Command is not ready, `${username}`!",
+            "afc_missing": "No AFC was found on this printer, `${username}`!",
+            "afc_printing": "The AFC lanes can't be changed while printing.",
+            "afc_busy": "The AFC is busy, wait until it is done.",
+            "afc_lane_not_found": "This lane does not exist.",
+            "afc_not_loadable": "This lane has no filament to load.",
+            "afc_not_loaded": "This lane is not in the toolhead.",
+            "afc_loaded": "Unload the lane from the toolhead first.",
+            "afc_invalid": "Invalid value for the lane.",
             "input_not_a_number": "The Input field `${input}` may only contain a number, `${username}`!",
             "preheat_over_max": "The Temperature `${temp}` is above the maximum of `${max_temp}`, `${username}`!",
             "preheat_below_min": "The Temperature `${temp}` is below the minimum of `${min_temp}`, `${username}`!",
@@ -650,6 +681,10 @@
         }
     },
     "commands": {
+        "afc": {
+            "description": "Show the AFC units and lanes",
+            "command": "afc"
+        },
         "tune": {
             "description": "Tune speed, flow, Z offset and pressure advance",
             "command": "tune",
