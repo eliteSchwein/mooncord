@@ -448,8 +448,12 @@ install_web_page() {
         printf '\n%s\n' "$service_name" >> "$allowlist"
     fi
     install_mainsail_link
-    ok_msg "Restart Moonraker for the MoonCord page: sudo systemctl restart $moonraker_service"
-    ok_msg 'Then open http://<printer>/server/mooncord'
+    status_msg "Restarting $moonraker_service to load the MoonCord page"
+    if sudo systemctl restart "$moonraker_service"; then
+        ok_msg 'Reload Mainsail or open http://<printer>/server/mooncord'
+    else
+        warn_msg "Could not restart $moonraker_service. Check journalctl -u $moonraker_service."
+    fi
 }
 
 if ! $service_only; then

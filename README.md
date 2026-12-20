@@ -61,9 +61,9 @@ rerun the installer with `--discord-user YOUR_DISCORD_USERNAME`.
 See `./scripts/install.sh --help` for the other options.
 
 The installer registers the settings page with Moonraker and adds MoonCord at
-position 87 in Mainsail's
-`config/.theme/navi.json`. Restart Moonraker and reload Mainsail to see the
-sidebar link. You can also open `http://<printer>/server/mooncord` directly.
+position 87 in Mainsail's `config/.theme/navi.json`. It restarts Moonraker to
+load the page. Reload Mainsail to see the sidebar link, or open
+`http://<printer>/server/mooncord` directly.
 The installer looks for Moonraker in `~/moonraker` and the standard
 `~/moonraker-env` virtual environment. For a checkout elsewhere, use
 `--moonraker-dir`.
