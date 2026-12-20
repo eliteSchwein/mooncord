@@ -31,20 +31,22 @@ newer, a dedicated `.venv`, FFmpeg, GraphicsMagick, and the `MoonCord.service`
 systemd unit.
 
 ```bash
-git clone https://github.com/eliteSchwein/mooncord.git
+git clone --branch 2.x https://github.com/eliteSchwein/mooncord.git
 cd mooncord
 ./scripts/install.sh
 ```
 
-The installer creates `~/printer_data/config/mooncord.cfg` with your Discord
-bot token and optional Moonraker API key. The default Moonraker URL is
-`http://127.0.0.1:7125`. Enter your Discord username to run the controller
-setup wizard. Follow the invite link in the terminal, then DM the bot and
-finish the wizard.
+The installer asks for your Klipper config directory, MoonCord log directory,
+and Discord username. It creates `~/printer_data/config/mooncord.cfg` by
+default and takes your Discord bot token and optional Moonraker API key as
+hidden input. The default Moonraker URL is `http://127.0.0.1:7125`. For
+controller verification, follow the invite link in the terminal, then DM the
+bot and finish the wizard.
 
-Rerun the installer after pulling updates. It keeps your existing settings and
-restarts MoonCord. For a different Klipper instance, pass the corresponding
-paths and service names.
+Rerun the installer after pulling updates. The default is to keep your
+existing settings. If you choose to generate a new config, the installer
+saves a private backup beside it. For a different Klipper instance, pass the
+corresponding paths and service names.
 
 ```bash
 ./scripts/install.sh --config-dir "$HOME/printer_2_data/config" \
@@ -52,7 +54,7 @@ paths and service names.
   --service-suffix printer2
 ```
 
-For unattended installs, supply `MOONCORD_BOT_TOKEN` and optionally
+For unattended installs, pass `--non-interactive` and supply `MOONCORD_BOT_TOKEN` and optionally
 `MOONCORD_MOONRAKER_TOKEN` and `MOONCORD_MOONRAKER_URL` in the environment.
 Use `--skip-discord-setup` to skip the wizard explicitly. To run it later,
 rerun the installer with `--discord-user YOUR_DISCORD_USERNAME`.
