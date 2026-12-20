@@ -329,7 +329,7 @@
             "title": "Afstellen"
         },
         "afc": {
-            "title": "AFC"
+            "title": "Filamenten"
         },
         "printjob_afc_map": {
             "title": "Baantoewijzing"
@@ -694,9 +694,9 @@
         }
     },
     "commands": {
-        "afc": {
-            "description": "AFC-units en banen tonen",
-            "command": "afc"
+        "filaments": {
+            "description": "Filament-units en banen tonen",
+            "command": "filaments"
         },
         "tune": {
             "description": "Snelheid, flow, Z-offset en pressure advance afstellen",

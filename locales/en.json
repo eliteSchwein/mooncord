@@ -321,7 +321,7 @@
             "title": "Tune"
         },
         "afc": {
-            "title": "AFC"
+            "title": "Filaments"
         },
         "printjob_afc_map": {
             "title": "Lane Mapping"
@@ -681,9 +681,9 @@
         }
     },
     "commands": {
-        "afc": {
-            "description": "Show the AFC units and lanes",
-            "command": "afc"
+        "filaments": {
+            "description": "Show the filament units and lanes",
+            "command": "filaments"
         },
         "tune": {
             "description": "Tune speed, flow, Z offset and pressure advance",

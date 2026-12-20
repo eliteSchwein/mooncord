@@ -138,6 +138,7 @@ class StatusBot(discord.Client):
         self.connection.add_listener(self.status_service.handle)
         self.connection.add_listener(self._moonraker_event)
         self._background: set[asyncio.Task] = set()
+        self._afc_registered = False
 
         self.tree = app_commands.CommandTree(self)
         self.command_text = CommandText(sections)
@@ -179,6 +180,8 @@ class StatusBot(discord.Client):
         task.add_done_callback(self._background_done)
 
     async def _moonraker_event(self, method: str, _params: list) -> None:
+        if method == SUBSCRIBED and self.router.afc.present != self._afc_registered:
+            await self.register_commands()  # AFC units appeared or are gone: show or hide /filaments
         if method in {CONNECTED, SUBSCRIBED}:
             self._announce_ready()
 
@@ -195,7 +198,10 @@ class StatusBot(discord.Client):
         rate limit and delays the start by minutes.
         """
         translator = LocaleTranslator(self.command_text)
-        payloads = [await command.get_translated_payload(self.tree, translator) for command in self.tree.get_commands()]
+        # /filaments needs AFC units: it is only offered while Klipper reports them.
+        self._afc_registered = self.router.afc.present
+        payloads = [await command.get_translated_payload(self.tree, translator) for command in self.tree.get_commands()
+                    if command is not self.commands.filaments_command or self._afc_registered]
         logger.info("Register %d commands...", len(payloads))
         try:
             registered = await self.http.bulk_upsert_global_commands(self.application_id, payloads)

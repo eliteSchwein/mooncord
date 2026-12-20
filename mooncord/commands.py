@@ -72,6 +72,7 @@ class Commands:
         self.pages = None
         self.router = None
         self.system_pages = None
+        self.filaments_command: app_commands.Command | None = None
 
     def register(
         self, tree: app_commands.CommandTree, guild: discord.abc.Snowflake | None, text: CommandText,
@@ -95,7 +96,7 @@ class Commands:
             ("power", "power", "Toggle a Moonraker power device", self.power),
             ("restart", "restart", "Restart a Moonraker service, firmware, or host", self.restart),
             ("tune", "tune", "Tune speed, flow, Z offset and pressure advance", self.tune),
-            ("afc", "afc", "Show the AFC units and lanes", self.afc),
+            ("filaments", "filaments", "Show the filament units and lanes", self.filaments),
             ("pidtune", "pidtune", "Calibrate a printer heater", self.pid_tune),
             ("saveconfig", "saveconfig", "Save pending Klipper settings and restart firmware", self.save_config),
             ("dump", "dump", "Download Mooncord diagnostics", self.dump),
@@ -151,7 +152,10 @@ class Commands:
             return command
 
         for key, name, description, callback in commands:
-            tree.add_command(build(f"commands.{key}", key, name, description, callback), guild=guild)
+            command = build(f"commands.{key}", key, name, description, callback)
+            if key == "filaments":
+                self.filaments_command = command  # only registered with Discord while AFC units exist
+            tree.add_command(command, guild=guild)
         builtin = {key for key, *_ in commands} | {key for key, *_ in groups} | {"gcode_upload"}
         for name, description, callback in self.custom_commands(builtin):
             tree.add_command(app_commands.Command(name=name, description=description, callback=callback), guild=guild)
@@ -459,8 +463,8 @@ class Commands:
         await tune.set(speed, flow, z_offset, pressure_advance)
         await self.show(interaction, await tune.card())
 
-    @requires("afc")
-    async def afc(self, interaction: discord.Interaction) -> None:
+    @requires("filaments")
+    async def filaments(self, interaction: discord.Interaction) -> None:
         """The AFC card: the units and lanes with buttons to load, unload, eject and edit them."""
         if self.status is None or self.status.connection.klippy_state != "ready":
             raise Answer(self.answer("messages.errors.not_ready", interaction.user, "Klipper is not ready."))

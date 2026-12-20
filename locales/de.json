@@ -324,7 +324,7 @@
             "title": "Feinabstimmung"
         },
         "afc": {
-            "title": "AFC"
+            "title": "Filamente"
         },
         "printjob_afc_map": {
             "title": "Spurzuordnung"
@@ -689,9 +689,9 @@
         }
     },
     "commands": {
-        "afc": {
-            "description": "AFC-Einheiten und Spuren anzeigen",
-            "command": "afc"
+        "filaments": {
+            "description": "Filament-Einheiten und Spuren anzeigen",
+            "command": "filaments"
         },
         "tune": {
             "description": "Geschwindigkeit, Flussrate, Z-Versatz und Pressure Advance anpassen",
