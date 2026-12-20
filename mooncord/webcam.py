@@ -4,6 +4,7 @@ import asyncio
 from io import BytesIO
 import logging
 import shutil
+from urllib.parse import urlsplit
 
 from aiohttp import ClientError, ClientSession, ClientTimeout
 
@@ -115,14 +116,22 @@ class Webcams:
             self.last_error = f"The webcam {webcam.get('name')} has no snapshot URL."
             return None
         url = webcam["snapshot_url"]
+        urls = [url]
         if url.startswith("/"):
-            url = f"{self.connection.client.config.url}{url}"
+            # Relative webcam paths (/webcam/?action=snapshot) are served by the web server (nginx, port 80),
+            # not by Moonraker's own port: try the host without the port first, then Moonraker's URL.
+            base = self.connection.client.config.url
+            parts = urlsplit(base)
+            urls = [f"{parts.scheme}://{parts.hostname}{url}", f"{base}{url}"]
+            if ":" in (parts.hostname or ""):
+                urls[0] = f"{parts.scheme}://[{parts.hostname}]{url}"
+            urls = list(dict.fromkeys(urls))
         await self._run_tasks("before")
         try:
-            data = await self._fetch(url)
+            data = await self._fetch_first(urls)
         except (ClientError, OSError, asyncio.TimeoutError, ValueError) as error:
             logger.warning("Could not capture webcam %s: %s", webcam.get("name"), error)
-            self.last_error = f"No picture from {url}: {error or type(error).__name__}"
+            self.last_error = f"No picture from {urls[0]}: {error or type(error).__name__}"
             return None
         finally:
             await self._run_tasks("after")
@@ -149,6 +158,15 @@ class Webcams:
                     self.last_renderer = f"pillow ({renderer} failed: {error})"
                     logger.warning("The %s renderer failed, using Pillow: %s", renderer, error)
         return await asyncio.to_thread(_transform, data, webcam, self.snapshot)
+
+    async def _fetch_first(self, urls: list[str]) -> bytes:
+        error: Exception | None = None
+        for url in urls:
+            try:
+                return await self._fetch(url)
+            except (ClientError, OSError, asyncio.TimeoutError, ValueError) as caught:
+                error = caught
+        raise error or ValueError("no snapshot URL")
 
     @staticmethod
     async def _fetch(url: str) -> bytes:
