@@ -9,3 +9,8 @@ temp
 tests
 mooncord.cfg
 *_dump.json
+.env
+.env.*
+**/node_modules
+web/.dev
+web/dist

@@ -1,19 +1,21 @@
 [Unit]
 Description=MoonCord
-Wants=MC_MOONRAKER_SERVICE.service
-After=MC_MOONRAKER_SERVICE.service
+Wants=network-online.target $moonraker_service
+After=network-online.target $moonraker_service
 StartLimitIntervalSec=500
 StartLimitBurst=5
 
 [Service]
 Type=simple
+User=$username
+WorkingDirectory=$workdir
+Environment=MALLOC_ARENA_MAX=2
+Environment=NO_COLOR=1
+ExecStart=":$executable" "$config_dir"
+KillSignal=SIGINT
+SuccessExitStatus=130
 Restart=on-failure
 RestartSec=5s
-User=MC_USER
-WorkingDirectory=MC_DIR
-# Two glibc memory pools instead of one per thread: less memory kept for later.
-Environment=MALLOC_ARENA_MAX=2
-ExecStart=MC_DIR/.venv/bin/mooncord MC_CONFIG_PATH
 
 [Install]
 WantedBy=multi-user.target

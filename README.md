@@ -23,25 +23,48 @@ Mooncord is a Discord Bot for [Moonraker](https://github.com/Arksine/moonraker).
 It has basic Controls, example Start/Pause/Stop a Print, but also has a [Timelapse](https://github.com/mainsail-crew/moonraker-timelapse) integration.
 It will also send you via DM or/and in a Guide Text Channel automatically Status Messages.
 
-## Installation
+## Install on a Klipper host
 
-Mooncord needs Python 3.10 or newer, and `ffmpeg` to shrink timelapses that
-exceed Discord's upload limit. Run the installer from the repository root
-(not as root):
+Use the same Linux account that owns your Klipper and Moonraker installation.
+On Debian, Ubuntu and Raspberry Pi OS, the installer sets up Python 3.10 or
+newer, a dedicated `.venv`, FFmpeg, GraphicsMagick, and the `MoonCord.service`
+systemd unit.
 
-```sh
-bash scripts/install.sh
+```bash
+git clone https://github.com/eliteSchwein/mooncord.git
+cd mooncord
+./scripts/install.sh
 ```
 
-It installs the packages, creates `.venv`, writes `mooncord.cfg` into your
-Klipper config folder, runs the setup for your Discord user and installs the
-`MoonCord` systemd service.
+The installer creates `~/printer_data/config/mooncord.cfg` with your Discord
+bot token and optional Moonraker API key. The default Moonraker URL is
+`http://127.0.0.1:7125`. Enter your Discord username to run the controller
+setup wizard. Follow the invite link in the terminal, then DM the bot and
+finish the wizard.
 
-To start Mooncord by hand, pass the directory that contains `mooncord.cfg`:
+Rerun the installer after pulling updates. It keeps your existing settings and
+restarts MoonCord. For a different Klipper instance, pass the corresponding
+paths and service names.
+
+```bash
+./scripts/install.sh --config-dir "$HOME/printer_2_data/config" \
+  --moonraker-service moonraker-2 --moonraker-url http://127.0.0.1:7126 \
+  --service-suffix printer2
+```
+
+For unattended installs, supply `MOONCORD_BOT_TOKEN` and optionally
+`MOONCORD_MOONRAKER_TOKEN` and `MOONCORD_MOONRAKER_URL` in the environment.
+Use `--skip-discord-setup` to skip the wizard explicitly. To run it later,
+rerun the installer with `--discord-user YOUR_DISCORD_USERNAME`.
+See `./scripts/install.sh --help` for the other options.
+
+When the installer finds the Moonraker checkout and config, it registers the
+settings page. Restart Moonraker when convenient and open
+`http://<printer>/server/mooncord`. Use `--moonraker-dir` if Moonraker's
+checkout is outside `~/moonraker`.
 
 ```sh
-.venv/bin/mooncord ~/printer_data/config
-.venv/bin/mooncord ~/printer_data/config setup YOUR_DISCORD_NAME
+journalctl -u MoonCord.service -f
 .venv/bin/mooncord ~/printer_data/config printer-info
 ```
 
@@ -50,10 +73,42 @@ it is invited to and in direct messages.
 
 ### Docker
 
-```sh
+Build from the checkout, then copy `.env.example` to `.env` and fill in the
+Discord bot token and Moonraker URL. The example uses host networking on a
+Linux Klipper host so `127.0.0.1:7125` reaches the host's Moonraker. For a
+remote printer, use its reachable URL and omit `--network host`.
+
+```bash
 docker build -t mooncord .
-docker run -v ~/printer_data/config:/config mooncord
+install -m 600 .env.example .env
 ```
+
+Run the controller setup once, then start the container. Run these commands
+as the Klipper user so the bot can read and write the mounted files.
+
+```bash
+docker run --rm -it --network host --env-file .env \
+  --user "$(id -u):$(id -g)" \
+  -v "$HOME/printer_data/config:/config" \
+  -v "$HOME/printer_data/logs:/home/mooncord/printer_data/logs" \
+  mooncord /config setup YOUR_DISCORD_USERNAME
+
+docker run -d --name mooncord --restart unless-stopped --network host \
+  --env-file .env --user "$(id -u):$(id -g)" \
+  -v "$HOME/printer_data/config:/config" \
+  -v "$HOME/printer_data/logs:/home/mooncord/printer_data/logs" \
+  mooncord
+```
+
+You can use an existing `mooncord.cfg` with the same mount and omit
+`--env-file .env`. Nonempty environment values take precedence over settings
+in the file. Edit environment-managed values in `.env` and recreate the
+container to apply them. Any `[logger] path` in a reused config must refer to a
+path inside the container. Use `MOONCORD_LOG_DIR` to override it.
+
+If Moonraker already has the MoonCord settings component installed on the host,
+also mount `"$HOME/printer_data/comms:/comms"` so it can reach the bot's socket.
+`docker logs -f mooncord` follows the container logs.
 
 ### Development
 

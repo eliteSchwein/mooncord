@@ -11,6 +11,7 @@ from __future__ import annotations
 from pathlib import Path
 import json
 import re
+import tempfile
 
 from . import tasks
 from .config import ASSETS_DIR, DEFAULTS_DIR, LOCALES_DIR, _connection_url, _read_sections
@@ -389,10 +390,7 @@ def save(config_file: Path, values: dict, preset_items: object = None) -> dict:
         text = config_file.read_text(encoding="utf-8") if config_file.is_file() else ""
         text = apply(text, changes)
         text = remove(text, {f"preset {name}": keys for name, keys in dropped.items()}, [f"preset {name}" for name in removed])
-        config_file.parent.mkdir(parents=True, exist_ok=True)
-        temporary = config_file.with_name(f".{config_file.name}.saving")
-        temporary.write_text(text, encoding="utf-8")
-        temporary.replace(config_file)
+        _write(config_file, text)
     return {**state(config_file), "changed": len(changes) + len(removed) + len(dropped)}
 
 
@@ -584,9 +582,16 @@ def _card_lists(text: str, changes: dict[tuple[str, str], list[str]]) -> str:
 
 def _write(config_file: Path, text: str) -> None:
     config_file.parent.mkdir(parents=True, exist_ok=True)
-    temporary = config_file.with_name(f".{config_file.name}.saving")
-    temporary.write_text(text, encoding="utf-8")
-    temporary.replace(config_file)
+    file = tempfile.NamedTemporaryFile(
+        mode="w", encoding="utf-8", dir=config_file.parent, prefix=f".{config_file.name}.", delete=False,
+    )
+    temporary = Path(file.name)
+    try:
+        with file:
+            file.write(text)
+        temporary.replace(config_file)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def _section_text(name: str, config: dict[str, str | list[str]]) -> list[str]:

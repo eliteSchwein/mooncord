@@ -1,334 +1,256 @@
-#!/bin/bash
+#!/usr/bin/env bash
+set -euo pipefail
 
-### credits to th33xitus for the script base
-clear
-set -e
+usage() {
+    cat <<'HELP'
+Usage: bash scripts/install.sh [options]
 
-### set color variables
-green=$(echo -en "\e[92m")
-yellow=$(echo -en "\e[93m")
-red=$(echo -en "\e[91m")
-cyan=$(echo -en "\e[96m")
-default=$(echo -en "\e[39m")
+Run as the user who owns the Klipper installation. The defaults are for
+Moonraker on port 7125 with config in ~/printer_data/config.
 
-SCRIPTPATH="$( cd "$(dirname "$0")" >/dev/null 2>&1 ; pwd -P )"
-MCPATH="$( pwd -P )"
-MCCONFIGPATH="/home/$(whoami)/printer_data/config"
-MCLOGPATH="/home/$(whoami)/printer_data/logs"
-MCSERVICENAME="MoonCord"
-MCTOKEN=""
-MCWEBTOKEN=""
-MCURL="http://127.0.0.1"
-MCMOONRAKERSERVICE="moonraker"
-MCCONTROLLER=""
-WRITECONFIG=true
+  --config-dir DIR          Directory containing moonraker.conf and mooncord.cfg
+  --log-dir DIR             Log directory for a new config (default: sibling logs/)
+  --moonraker-dir DIR       Moonraker checkout (default: ~/moonraker or MOONRAKER_DIR)
+  --moonraker-service NAME  Moonraker unit (default: moonraker.service)
+  --service-suffix NAME     Install as MoonCord_NAME.service
+  --moonraker-url URL       Moonraker URL for a new config
+  --discord-user USER       Run Discord setup for this username
+  --skip-discord-setup      Skip the first-run Discord wizard
+  --skip-web                Skip installing the Moonraker settings page
+  --service-only            Regenerate and restart the service using the existing install
+  -h, --help                Show this help
 
-questions()
-{
-    title_msg "Welcome to the MoonCord Installer, as soon as you finished the answers the Installation will start."
-
-    if [ "$MCCONFIGPATH" == "/home/$(whoami)/printer_data/config" ];
-    then
-        status_msg "Please enter your Klipper Config Path"
-        while true; do
-            read -p "$cyan Path (leave empty if $MCCONFIGPATH is valid): $default" klipper_config
-            case $klipper_config in
-                "") break;;
-                * ) MCCONFIGPATH="$klipper_config"; break;;
-            esac
-        done
-    fi
-    ok_msg "Klipper Config Path set: $MCCONFIGPATH"
-
-    if [ "$MCLOGPATH" == "/home/$(whoami)/printer_data/logs" ];
-    then
-        status_msg "Please enter your Klipper Log Path"
-        while true; do
-            read -p "$cyan Path (leave empty if $MCLOGPATH is valid): $default" klipper_logs
-            case $klipper_logs in
-                "") break;;
-                * ) MCLOGPATH="$klipper_logs"; break;;
-            esac
-        done
-    fi
-    ok_msg "Klipper Log Path set: $MCLOGPATH"
-
-    status_msg "Please enter your Discord Tag"
-    while true; do
-        read -p "$cyan Tag (example, the smaller name on your profile): $default" discord_tag
-        case $discord_tag in
-            "") warn_msg "Please Enter your Discord Tag (example)";;
-            * ) MCCONTROLLER="$discord_tag"; break;;
-        esac
-    done
-    ok_msg "Discord Tag set: $MCCONTROLLER"
-
-    if [ -f "$MCCONFIGPATH/mooncord.cfg" ];
-    then
-        status_msg "MoonCord config found, do you want to overwrite it?"
-        while true; do
-            read -p "$cyan[Y/N]: $default" yn
-            case $yn in
-                [Yy]* ) status_msg "Continue Questions..."; break;;
-                [Nn]* ) status_msg "Skip Questions and Config overwrite...";WRITECONFIG=false;return;break;;
-                * ) warn_msg "Please answer [Y/y] for yes and [N/n] for no.";;
-            esac
-        done
-    fi
-
-    if [ "$MCTOKEN" == "" ];
-    then
-        status_msg "Please enter your Discord Bot Token"
-        while true; do
-            read -p "$cyan Token: $default" discord_token
-            case $discord_token in
-                "") warn_msg "Please Enter your Discord Bot Token, you can get one from https://discord.com/developers/applications";;
-                * ) MCTOKEN="$discord_token"; break;;
-            esac
-        done
-    fi
-    ok_msg "Discord Token set: $MCTOKEN"
-
-    if [ "$MCWEBTOKEN" == "" ];
-    then
-        status_msg "Please enter your Moonraker Token (optional)"
-        read -p "$cyan Token: $default" moonraker_token
-        MCWEBTOKEN="$moonraker_token"
-        ok_msg "Moonraker Token set: $MCWEBTOKEN"
-    fi
-
-    if [ "$MCURL" == "http://127.0.0.1" ];
-    then
-        status_msg "Please enter your Webinterface URL"
-        while true; do
-            read -p "$cyan URL (leave empty if $MCURL is valid): $default" moonraker_url
-            case $moonraker_url in
-                "") break;;
-                * ) MCURL="$moonraker_url"; break;;
-            esac
-        done
-    fi
-    ok_msg "Moonraker URL set: $MCURL"
+MOONCORD_BOT_TOKEN, MOONCORD_MOONRAKER_TOKEN and MOONCORD_MOONRAKER_URL
+can seed a new config. Otherwise the installer prompts for credentials.
+HELP
 }
 
-install_packages()
-{
-    status_msg "Update package data"
-    sudo apt update
-
-    status_msg "Install needed packages"
-    sudo apt-get -y install --no-install-recommends git curl ffmpeg python3 python3-venv python3-pip
-
-    status_msg "Install Dependencies, this will take some time please wait....."
-    if [ ! -x "$MCPATH/.venv/bin/python" ];
-    then
-        python3 -m venv "$MCPATH/.venv"
-    fi
-    "$MCPATH/.venv/bin/python" -m pip install --upgrade pip
-    "$MCPATH/.venv/bin/python" -m pip install -e "$MCPATH"
+fail() {
+    printf 'MoonCord installer: %s\n' "$*" >&2
+    exit 1
 }
 
-install_systemd_service()
-{
-    status_msg "Installing MoonCord unit file"
+repo_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
+config_dir="$HOME/printer_data/config"
+log_dir=''
+moonraker_dir=${MOONRAKER_DIR:-"$HOME/moonraker"}
+moonraker_service=moonraker.service
+service_name=MoonCord
+moonraker_url=${MOONCORD_MOONRAKER_URL:-http://127.0.0.1:7125}
+discord_user=''
+skip_setup=false
+skip_web=false
+service_only=false
+url_provided=${MOONCORD_MOONRAKER_URL:-}
 
-    SERVICE=$(<$SCRIPTPATH/MoonCord.service)
-    MCPATH_ESC=$(sed "s/\//\\\\\//g" <<< $MCPATH)
-    MCMOONRAKERSERVICE_ESC=$(sed "s/\//\\\\\//g" <<< $MCMOONRAKERSERVICE)
-    MCCONFIGPATH_ESC=$(sed "s/\//\\\\\//g" <<< "$MCCONFIGPATH/")
+while (($#)); do
+    option=${1%%=*}
+    case $option in
+        --config-dir|--config_path|--log-dir|--log_path|--moonraker-dir|--moonraker-service|--moonraker_service|--service-suffix|--service_suffix|--moonraker-url|--moonraker_url|--discord-user)
+            if [[ $1 == *=* ]]; then
+                value=${1#*=}
+            else
+                [[ $# -ge 2 && $2 != --* ]] || fail "$option requires a value"
+                shift
+                value=$1
+            fi
+            [[ -n $value ]] || fail "$option requires a value"
+            case $option in
+                --config-dir|--config_path) config_dir=$value ;;
+                --log-dir|--log_path) log_dir=$value ;;
+                --moonraker-dir) moonraker_dir=$value ;;
+                --moonraker-service|--moonraker_service) moonraker_service=${value%.service}.service ;;
+                --service-suffix|--service_suffix) service_name=MoonCord_$value ;;
+                --moonraker-url|--moonraker_url) moonraker_url=$value; url_provided=$value ;;
+                --discord-user) discord_user=$value ;;
+            esac
+            ;;
+        --skip-discord-setup) skip_setup=true ;;
+        --skip-web) skip_web=true ;;
+        --service-only) service_only=true ;;
+        -h|--help) usage; exit 0 ;;
+        *) fail "Unknown option: $option. See --help." ;;
+    esac
+    shift
+done
 
-    SERVICE=$(sed "s/MC_USER/$USER/g" <<< $SERVICE)
-    SERVICE=$(sed "s/MC_DIR/$MCPATH_ESC/g" <<< $SERVICE)
-    SERVICE=$(sed "s/MC_MOONRAKER_SERVICE/$MCMOONRAKERSERVICE_ESC/g" <<< $SERVICE)
-    SERVICE=$(sed "s/MC_CONFIG_PATH/$MCCONFIGPATH_ESC/g" <<< $SERVICE)
+((EUID != 0)) || fail 'Run as your Klipper user, without sudo.'
+[[ $service_name =~ ^[a-zA-Z0-9_.-]+$ && $moonraker_service =~ ^[a-zA-Z0-9_.@-]+\.service$ ]] \
+    || fail 'Invalid systemd service name.'
+[[ -d $config_dir ]] || fail "Config directory does not exist: $config_dir. Pass --config-dir."
+config_dir=$(cd -- "$config_dir" && pwd -P)
+config_file="$config_dir/mooncord.cfg"
+log_dir=${log_dir:-"$(dirname -- "$config_dir")/logs"}
+log_dir=$(realpath -m -- "$log_dir")
+venv="$repo_dir/.venv"
 
-    echo "$SERVICE" | sudo tee /etc/systemd/system/$MCSERVICENAME.service > /dev/null
+for program in sudo systemctl flock; do
+    command -v "$program" >/dev/null || fail "$program is required."
+done
+[[ -d /run/systemd/system ]] || fail 'This installer requires a running systemd system.'
+exec {install_lock}<"$repo_dir"
+flock -n "$install_lock" || fail 'Another installer is already using this checkout.'
+
+install_dependencies() {
+    local packages=(python3 python3-venv ffmpeg graphicsmagick)
+    command -v apt-get >/dev/null || fail 'This installer targets Debian, Ubuntu and Raspberry Pi OS.'
+    if [[ $(dpkg --print-architecture) == armhf ]]; then
+        # On 32-bit ARM, pip may need to build Pillow or aiohttp from source.
+        packages+=(build-essential python3-dev libjpeg-dev zlib1g-dev)
+    fi
+    printf 'Installing MoonCord runtime dependencies\n'
+    sudo apt-get update
+    sudo apt-get install -y --no-install-recommends "${packages[@]}"
+
+    /usr/bin/python3 -c 'import sys; sys.exit(sys.version_info < (3, 10))' \
+        || fail 'Python 3.10 or newer is required. Use a current Debian, Ubuntu or Raspberry Pi OS release.'
+    if [[ ! -x $venv/bin/python ]]; then
+        /usr/bin/python3 -m venv "$venv"
+    fi
+    "$venv/bin/python" -m pip install -e "$repo_dir"
+}
+
+write_config() (
+    umask 077
+    temp_config=$(mktemp -- "$config_dir/.mooncord.cfg.XXXXXX")
+    trap 'rm -f -- "$temp_config"' EXIT
+    printf "[connection]\nmoonraker_url: '%s'\nmoonraker_socket_url:\nmoonraker_token: '%s'\nbot_token: '%s'\n\n[logger]\npath: '%s'\n" \
+        "$moonraker_url" "$moonraker_token" "$bot_token" "$log_dir" > "$temp_config"
+    ln -T -- "$temp_config" "$config_file"
+)
+
+install_service() {
+    local unit
+    unit=$(render_service)
+    sudo tee "/etc/systemd/system/$service_name.service" >/dev/null <<< "$unit"
     sudo systemctl daemon-reload
-    sudo systemctl enable $MCSERVICENAME.service
+    sudo systemctl enable "$service_name.service"
 }
 
-modify_user()
-{
-    sudo usermod -a -G tty $USER
-}
+render_service() {
+    "$venv/bin/python" - "$repo_dir" "$config_dir" "$moonraker_service" "$(id -un)" <<'PYTHON'
+from pathlib import Path
+from string import Template
+import sys
 
-setup(){
-    locate_config
-    generate_config
-}
+repo_dir, config_dir, moonraker_service, username = sys.argv[1:]
+if any("\n" in path or "\r" in path for path in (repo_dir, config_dir)):
+    sys.exit("Systemd paths cannot contain line breaks.")
 
-locate_config()
-{
-    if [[ "$MCCONFIGPATH" == "" ]]
-    then
-        MCCONFIGPATH="."
-    fi
-}
+def systemd_arg(value):
+    return value.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%")
 
-generate_config() {
-    if [ "$WRITECONFIG" = false ];
-    then
-        return
-    fi
-    status_msg "Generate Config"
-
-    CONFIG=$(<$SCRIPTPATH/mooncord.cfg)
-
-    MCURL_ESC=$(sed "s/\//\\\\\//g" <<< $MCURL)
-    MCTOKEN_ESC=$(sed "s/\//\\\\\//g" <<< $MCTOKEN)
-    MCWEBTOKEN_ESC=$(sed "s/\//\\\\\//g" <<< $MCWEBTOKEN)
-    MCSERVICENAME_ESC=$(sed "s/\//\\\\\//g" <<< $MCSERVICENAME)
-
-    CONFIG=$(sed "s/MC_URL/$MCURL_ESC/g" <<< $CONFIG)
-    CONFIG=$(sed "s/MC_TOKEN/$MCTOKEN_ESC/g" <<< $CONFIG)
-    CONFIG=$(sed "s/MC_WEB_TOKEN/$MCWEBTOKEN_ESC/g" <<< $CONFIG)
-    CONFIG=$(sed "s/MC_SERVICE_NAME/$MCSERVICENAME_ESC/g" <<< $CONFIG)
-    MCLOGPATH_ESC=$(sed "s/\//\\\\\//g" <<< $MCLOGPATH)
-    CONFIG=$(sed "s/MC_LOG_PATH/$MCLOGPATH_ESC/g" <<< $CONFIG)
-
-    if [ ! -d "$MCCONFIGPATH/" ];
-    then
-      mkdir "$MCCONFIGPATH/"
-    fi
-
-    if [ ! -d "$MCLOGPATH/" ];
-    then
-      mkdir "$MCLOGPATH/"
-    fi
-
-    # MoonCord writes mooncord.log there itself and packs each day into mooncord-YYYY-MM-DD.tar.gz;
-    # older installs linked it to a file in /tmp, which would be lost on reboot.
-    if [ -L "$MCLOGPATH/mooncord.log" ];
-    then
-      rm "$MCLOGPATH/mooncord.log"
-    fi
-
-    status_msg "Write Config"
-    echo "$CONFIG" | sudo tee $MCCONFIGPATH/mooncord.cfg > /dev/null
-    sed "s/MC_SERVICE/$MCSERVICENAME/g" $MCCONFIGPATH/mooncord.cfg
-    sudo chown $(whoami) $MCCONFIGPATH/mooncord.cfg
+template = Template((Path(repo_dir) / "scripts" / "MoonCord.service").read_text())
+print(template.substitute(
+    username=username,
+    workdir=repo_dir.replace("%", "%%"),
+    executable=systemd_arg(repo_dir + "/.venv/bin/mooncord"),
+    config_dir=systemd_arg(config_dir),
+    moonraker_service=moonraker_service,
+), end="")
+PYTHON
 }
 
 install_web_page() {
-    # Mooncord's page in Moonraker (/server/mooncord), like Chordata's: Moonraker loads
-    # moonraker/mooncord_web.py from its components folder when moonraker.conf has [mooncord_web].
-    MOONRAKER_DIR="${MOONRAKER_DIR:-/home/$(whoami)/moonraker}"
-    if [ ! -d "$MOONRAKER_DIR/moonraker/components" ];
-    then
-      warn_msg "No Moonraker in $MOONRAKER_DIR: skipped the Mooncord page (set MOONRAKER_DIR)"
-      return
+    local component="$moonraker_dir/moonraker/components/mooncord_web.py"
+    local source="$repo_dir/moonraker/mooncord_web.py"
+    local config="$config_dir/moonraker.conf"
+    local exclude="$moonraker_dir/.git/info/exclude"
+    local allowlist="$(dirname -- "$config_dir")/moonraker.asvc"
+    if [[ ! -d $(dirname -- "$component") || ! -f $config ]]; then
+        printf 'Moonraker checkout or moonraker.conf unavailable. Use --moonraker-dir and --config-dir to install the settings page.\n' >&2
+        return
     fi
-    status_msg "Add the Mooncord page to Moonraker"
-    ln -sfn "$MCPATH/moonraker/mooncord_web.py" "$MOONRAKER_DIR/moonraker/components/mooncord_web.py"
-    # keep Moonraker's git checkout clean, so its updates still work
-    exclude="$MOONRAKER_DIR/.git/info/exclude"
-    if [ -f "$exclude" ] && ! grep -qx "moonraker/components/mooncord_web.py" "$exclude";
-    then
-      echo "moonraker/components/mooncord_web.py" >> "$exclude"
+    if [[ -e $component && ! -L $component ]]; then
+        printf 'Moonraker already has a component at %s. Kept it in place.\n' "$component" >&2
+        return
     fi
-    if [ ! -f "$MCCONFIGPATH/moonraker.conf" ];
-    then
-      warn_msg "No moonraker.conf in $MCCONFIGPATH: add [mooncord_web] to yours for the page"
-    elif ! grep -q '^\[mooncord_web\]' "$MCCONFIGPATH/moonraker.conf";
-    then
-      printf '\n[mooncord_web]\nservice: %s\n' "$MCSERVICENAME" >> "$MCCONFIGPATH/moonraker.conf"
-      ok_msg "Added [mooncord_web] to moonraker.conf"
+    ln -sfnT -- "$source" "$component"
+    if [[ -f $exclude ]] && ! grep -Fxq 'moonraker/components/mooncord_web.py' "$exclude"; then
+        printf '\nmoonraker/components/mooncord_web.py\n' >> "$exclude"
     fi
-    # The page's "Restart Mooncord" goes through Moonraker, which only restarts the services listed here.
-    asvc="$(dirname "$MCCONFIGPATH")/moonraker.asvc"
-    if [ -f "$asvc" ] && ! grep -qx "$MCSERVICENAME" "$asvc";
-    then
-      echo "$MCSERVICENAME" >> "$asvc"
-      ok_msg "Added $MCSERVICENAME to moonraker.asvc"
+    if ! grep -Eq '^[[:space:]]*\[mooncord_web\][[:space:]]*([#;].*)?$' "$config"; then
+        printf '\n[mooncord_web]\nservice: %s\n' "$service_name" >> "$config"
     fi
-    ok_msg "Restart Moonraker for the Mooncord page: sudo systemctl restart $MCMOONRAKERSERVICE"
-    ok_msg "Then open http://<printer>/server/mooncord"
+    if [[ -f $allowlist ]] && ! grep -Fxq "$service_name" "$allowlist"; then
+        printf '\n%s\n' "$service_name" >> "$allowlist"
+    fi
+    printf 'To load the MoonCord settings page, restart Moonraker with sudo systemctl restart %s and open /server/mooncord on your printer.\n' "$moonraker_service"
 }
 
-verify_Controller() {
-    ok_msg "Temporary Start MoonCord for the Controller verification"
-    "$MCPATH/.venv/bin/mooncord" "$MCCONFIGPATH" setup "$MCCONTROLLER"
-}
+if $service_only; then
+    [[ -x $venv/bin/mooncord && -r $config_file ]] || fail 'Run the full installer first.'
+else
+    new_config=false
+    if [[ -e $config_file || -L $config_file ]]; then
+        [[ -r $config_file ]] || fail "Cannot read $config_file"
+        printf 'Using existing %s\n' "$config_file"
+    else
+        [[ -w $config_dir ]] || fail "Cannot write to $config_dir"
+        bot_token=${MOONCORD_BOT_TOKEN:-}
+        moonraker_token=${MOONCORD_MOONRAKER_TOKEN:-}
+        if [[ -z $bot_token ]]; then
+            [[ -t 0 ]] || fail 'Set MOONCORD_BOT_TOKEN for unattended installation.'
+            read -rsp 'Discord bot token: ' bot_token
+            printf '\n'
+        fi
+        [[ $bot_token ]] || fail 'A Discord bot token is required.'
+        if [[ -z ${MOONCORD_MOONRAKER_TOKEN+x} && -t 0 ]]; then
+            read -rsp 'Moonraker API key (optional): ' moonraker_token
+            printf '\n'
+        fi
+        if [[ -z $url_provided && -t 0 ]]; then
+            read -rp "Moonraker URL [$moonraker_url]: " entered_url
+            moonraker_url=${entered_url:-$moonraker_url}
+        fi
+        if ! $skip_setup && [[ -z $discord_user && -t 0 ]]; then
+            read -rp 'Discord username for initial setup (optional): ' discord_user
+        fi
+        for value in "$moonraker_url" "$moonraker_token" "$bot_token" "$log_dir"; do
+            [[ $value != *[$'\r\n#\'']* ]] || fail 'Config values cannot contain line breaks, # or single quotes.'
+        done
+        new_config=true
+    fi
+    # Keep the credentials in shell variables while installing dependencies.
+    unset MOONCORD_BOT_TOKEN MOONCORD_MOONRAKER_TOKEN MOONCORD_MOONRAKER_URL MOONCORD_MOONRAKER_SOCKET_URL MOONCORD_LOG_DIR
+    install_dependencies
+    if $new_config; then
+        mkdir -p -- "$log_dir"
+        write_config
+    fi
+    "$venv/bin/python" - "$config_dir" <<'PYTHON'
+from pathlib import Path
+import sys
 
-start_MoonCord() {
-    ok_msg "Start MoonCord, please make sure you configured the Bot correctly!"
-    sudo systemctl start $MCSERVICENAME.service
-}
+from mooncord.config import MooncordConfig
 
-warn_msg(){
-  echo -e "${red}<!!!!> $1${default}"
-}
+try:
+    config = MooncordConfig.load(Path(sys.argv[1]))
+except (OSError, ValueError) as error:
+    sys.exit(f"MoonCord config: {error}")
+if not config.bot_token:
+    sys.exit("Add a Discord bot token to mooncord.cfg first.")
+PYTHON
 
-status_msg(){
-  echo; echo -e "${yellow}###### $1${default}"
-}
-
-ok_msg(){
-  echo -e "${green}>>>>>> $1${default}"
-}
-
-title_msg(){
-  echo -e "${cyan}$1${default}"
-}
-
-get_date(){
-  current_date=$(date +"%y%m%d-%H%M")
-}
-
-print_unkown_cmd(){
-  ERROR_MSG="Invalid command!"
-}
-
-print_msg(){
-  if [[ "$ERROR_MSG" != "" ]]; then
-    echo -e "${red}"
-    echo -e "#########################################################"
-    echo -e " $ERROR_MSG "
-    echo -e "#########################################################"
-    echo -e "${default}"
-  fi
-  if [ "$CONFIRM_MSG" != "" ]; then
-    echo -e "${green}"
-    echo -e "#########################################################"
-    echo -e " $CONFIRM_MSG "
-    echo -e "#########################################################"
-    echo -e "${default}"
-  fi
-}
-
-clear_msg(){
-  unset CONFIRM_MSG
-  unset ERROR_MSG
-}
-
-for ARGUMENT in "$@"
-do
-
-    KEY=$(echo $ARGUMENT | cut -f1 -d=)
-    VALUE=$(echo $ARGUMENT | cut -f2 -d=)   
-    
-    case "$KEY" in
-            --config_path) MCCONFIGPATH=${VALUE} ;;
-            --log_path) MCLOGPATH=${VALUE} ;;
-            --service_suffix) MCSERVICENAME="${MCSERVICENAME}_${VALUE}" ;;
-            --discord_token) MCTOKEN=${VALUE};;
-            --moonraker_token) MCWEBTOKEN=${VALUE};;
-            --moonraker_url) MCURL=${VALUE};;
-            --moonraker_service) MCMOONRAKERSERVICE=${VALUE};;
-            *)   
-    esac    
-done
-
-if [[ ${UID} == '0' ]]; then
-    warn_msg "You cant run this script as Root!"
-    exit 1
+    if ! $skip_web; then
+        install_web_page
+    fi
+    if ! $skip_setup && [[ -n $discord_user ]]; then
+        if systemctl is-active --quiet "$service_name.service"; then
+            sudo systemctl stop "$service_name.service"
+        fi
+        printf 'Follow the Discord setup messages to give %s controller access.\n' "$discord_user"
+        setup_status=0
+        "$venv/bin/mooncord" "$config_dir" setup "$discord_user" || setup_status=$?
+        if ((setup_status != 0)); then
+            if systemctl is-enabled --quiet "$service_name.service"; then
+                sudo systemctl start "$service_name.service"
+            fi
+            fail "Discord setup exited with status $setup_status. Rerun with --discord-user or --skip-discord-setup."
+        fi
+    fi
 fi
 
-questions
-install_packages
-modify_user
-setup
-install_web_page
-verify_Controller
-install_systemd_service
-start_MoonCord
+install_service
+sudo systemctl restart "$service_name.service"
+printf 'MoonCord is installed. Follow its logs with journalctl -u %s.service -f.\n' "$service_name"

@@ -1,4 +1,5 @@
 from dataclasses import dataclass, field
+import os
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -6,6 +7,13 @@ PACKAGE_ROOT = Path(__file__).resolve().parent.parent
 DEFAULTS_DIR = PACKAGE_ROOT / "scripts"
 ASSETS_DIR = PACKAGE_ROOT / "assets"
 LOCALES_DIR = PACKAGE_ROOT / "locales"
+ENVIRONMENT_SETTINGS = {
+    "MOONCORD_BOT_TOKEN": ("connection", "bot_token"),
+    "MOONCORD_MOONRAKER_URL": ("connection", "moonraker_url"),
+    "MOONCORD_MOONRAKER_TOKEN": ("connection", "moonraker_token"),
+    "MOONCORD_MOONRAKER_SOCKET_URL": ("connection", "moonraker_socket_url"),
+    "MOONCORD_LOG_DIR": ("logger", "path"),
+}
 
 
 @dataclass(frozen=True)
@@ -40,8 +48,14 @@ class MooncordConfig:
         defaults = DEFAULTS_DIR / "mooncord_full.cfg"
         if defaults.is_file():
             sections = _read_sections(DEFAULTS_DIR, defaults)
-        for name, values in _read_sections(config_dir, config_dir / "mooncord.cfg").items():
-            sections.setdefault(name, {}).update(values)
+        config_file = config_dir / "mooncord.cfg"
+        environment_config = os.environ.get("MOONCORD_BOT_TOKEN") or os.environ.get("MOONCORD_MOONRAKER_URL")
+        if not environment_config or not config_dir.is_dir() or config_file.exists() or config_file.is_symlink():
+            for name, values in _read_sections(config_dir, config_file).items():
+                sections.setdefault(name, {}).update(values)
+        for variable, (section_name, key) in ENVIRONMENT_SETTINGS.items():
+            if value := os.environ.get(variable):
+                sections.setdefault(section_name, {})[key] = value
         settings = sections.get("connection", {})
         url = _connection_url("moonraker_url", _text(settings, "moonraker_url", "http://127.0.0.1"))
         moonraker = MoonrakerConfig(

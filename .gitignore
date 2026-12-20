@@ -11,3 +11,6 @@ __pycache__/
 build/
 node_modules/
 web/.dev/
+/.env
+/.env.*
+!/.env.example

@@ -54,6 +54,7 @@ def test_saving_changes_only_what_changed_and_keeps_the_rest(config_file):
         "notifications.gcode_blacklist": "/^Time Left.*$/g\n\n/Rendering/g",
     })
     text = config_file.read_text()
+    assert config_file.stat().st_mode & 0o077 == 0
     assert "bot_token: 'secret-bot-token'" in text and "# my own notes stay" in text and "- M117 PETG" in text
     assert "[status]\nuse_percent: false\nupdate_interval: 15" in text and "[language]\nmessages: de" in text
     assert "gcode_blacklist:\n- /^Time Left.*$/g\n- /Rendering/g" in text
