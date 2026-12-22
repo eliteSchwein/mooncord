@@ -98,7 +98,7 @@ def test_print_lifecycle(sections):
         return notifier
 
     notifier = asyncio.run(scenario())
-    assert titles(notifier) == ["## Printer Ready", "## Print started", "## Printing", "## Print Complete"]
+    assert titles(notifier) == ["## Printer Ready", "## Starting Print", "## Printing", "## Print Complete"]
 
 
 def test_ready_after_printing_reports_stop(sections):
@@ -230,7 +230,25 @@ def test_a_started_print_moves_on_to_printing_from_progress_updates_alone(sectio
 
     service, notifier = asyncio.run(scenario())
     assert service.current_status == "printing" and service.current_percent == 0.11
-    assert titles(notifier) == ["## Printer Ready", "## Print started", "## Printing"]
+    assert titles(notifier) == ["## Printer Ready", "## Starting Print", "## Printing"]
+
+
+def test_starting_print_becomes_printing_at_1_percent(sections):
+    async def scenario():
+        service, connection, notifier = make_service(sections)
+        service.cooldown = 5  # Left over from the previous print; it must not swallow the switch
+        connection.state["print_stats"].update(state="printing", filename="cube.gcode")
+        await service.update()  # Mooncord starts while the print is still at 0 %
+        await service.update()
+        assert service.current_status == "start"
+        assert titles(notifier) == ["## Starting Print"]
+        for percent in (1, 2):
+            connection.state["display_status"]["progress"] = percent / 100
+            await service.handle("notify_status_update", [{"display_status": {"progress": percent / 100}}])
+            assert service.current_status == "printing"
+            assert titles(notifier) == ["## Starting Print", "## Printing"]
+
+    asyncio.run(scenario())
 
 
 def test_the_thumbnail_sits_beside_the_heading_and_the_first_fields(sections):

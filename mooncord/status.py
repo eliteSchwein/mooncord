@@ -265,7 +265,10 @@ class StatusService:
         if status == "complete" and current == "startup":
             status, meta = "ready", self._meta("ready")
         if status == "printing" and current == "botstart":
-            bypass = True  # Mooncord started during a print: show where it is now, not at the next 10 %
+            if progress < 0.01:
+                status, meta = "start", self._meta("start")
+            else:
+                bypass = True  # Mooncord started during a print: show where it is now, not at the next 10 %
 
         if not get_bool(current_meta, "allow_same") and status == current:
             return
@@ -274,6 +277,8 @@ class StatusService:
         if status == "printing" and not self._progress_changed(progress, bypass):
             return
 
+        # The first percent ends "start": post it right away, or the start card stays up until the next 10 %.
+        first_progress = status == "printing" and current == "start"
         self.current_status = status
         if status == "start":
             self.current_percent = 0.0
@@ -286,11 +291,13 @@ class StatusService:
         has_cooldown = bool(meta.get("cooldown"))
         # The TypeScript version also dropped pause/complete messages during the cooldown;
         # here the cooldown only holds back repeated progress messages.
-        if self.cooldown and status == "printing":
+        if self.cooldown and status == "printing" and not first_progress:
             return
 
         embed_id = meta.get("embed_id", status)
-        post = not self.notifier.blocked(embed_id) and (status != "printing" or self._progress_matches(progress, bypass))
+        post = not self.notifier.blocked(embed_id) and (
+            status != "printing" or self._progress_matches(progress, bypass or first_progress)
+        )
         if status in {"start", "printing", "pause", "complete", "stop"}:
             await self.job.update_metadata()
         card = await self.card(embed_id, images=post)

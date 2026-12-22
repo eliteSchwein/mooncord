@@ -117,8 +117,8 @@
             "description": "Print tijd: ${estimated_time}\nSlicer: ${slicer}\nSlicer versie: ${slicer_version}\nHoogte: ${object_height}mm"
         },
         "printjob_start": {
-            "content": "Printopdracht gestart: `${state.print_stats.filename}`",
-            "title": "Printopdracht gestart",
+            "content": "Printopdracht start: `${state.print_stats.filename}`",
+            "title": "Printopdracht start",
             "activity": "Start ${state.print_stats.filename}"
         },
         "printjob_complete": {

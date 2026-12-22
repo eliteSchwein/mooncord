@@ -25,7 +25,7 @@ PREVIEW_COLOURS = (("ready", "Ready"), ("printjob_printing", "Printing"), ("prin
 # The status cards a custom button can go on (their [embed ...] in configs/embeds).
 STATUS_CARDS = (
     ("ready", "Ready", "The printer is idle."),
-    ("printjob_start", "Print started", "Posted when a print begins."),
+    ("printjob_start", "Starting print", "Posted when a print begins, until it reaches 1 %."),
     ("printjob_printing", "Printing", "The progress posts during a print."),
     ("printjob_pause", "Paused", None),
     ("printjob_complete", "Done", None),

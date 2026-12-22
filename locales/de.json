@@ -117,8 +117,8 @@
             "description": "Druckzeit: ${estimated_time}\nSlicer: ${slicer}\nSlicer Version: ${slicer_version}\nHöhe: ${object_height}mm"
         },
         "printjob_start": {
-            "content": "Druckauftrag gestartet: `${state.print_stats.filename}`",
-            "title": "Druck gestartet",
+            "content": "Druckauftrag startet: `${state.print_stats.filename}`",
+            "title": "Druck startet",
             "activity": "🖨️ starte ${state.print_stats.filename}"
         },
         "printjob_complete": {
